@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs><linearGradient id="sapphire" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#2b6ce6"/><stop offset=".5" stop-color="#123fb8"/><stop offset="1" stop-color="#071c68"/>
+  </linearGradient></defs>
+  <g fill="url(#sapphire)" stroke="#93c5ff" stroke-width="14">
+    <path d="M150 904 V291 a171 171 0 0 1 342 0 V904 Z"/>
+    <path d="M532 904 V291 a171 171 0 0 1 342 0 V904 Z"/>
+  </g>
+  <g stroke="#f5c542" stroke-width="10" fill="none">
+    <path d="M182 872 V300 a139 139 0 0 1 278 0 V872"/>
+    <path d="M564 872 V300 a139 139 0 0 1 278 0 V872"/>
+  </g>
+  <g stroke-linecap="round" stroke-width="26">
+    <g stroke="#ebf3ff"><path d="M230 413h182M612 413h182M230 597h182M612 597h182M230 781h182M612 781h182"/></g>
+    <g stroke="#f5c542"><path d="M246 505h150M628 505h150M254 689h134M636 689h134"/></g>
+  </g>
+</svg>
