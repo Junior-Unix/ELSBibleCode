@@ -32,7 +32,7 @@ static id viewWithFrame(const char *n, Rect f) { return ((id (*)(id, SEL, Rect))
 static Rect rect(double x, double y, double w, double h) { Rect r = {{x, y}, {w, h}}; return r; }
 static const char *utf8(id o) { id s = msg(o, "stringValue"); return s ? ((const char *(*)(id, SEL))objc_msgSend)(s, sel("UTF8String")) : ""; }
 
-static const char *BOOK_TITLES[] = {"Bereshit (Genesis)", "Shemot (Exodo)", "Vayikra (Levitico)", "Bemidbar (Numeros)", "Devarim (Deuteronomio)"};
+static const char *BOOK_TITLES[] = {"בראשית", "שמות", "ויקרא", "במדבר", "דברים"};
 static const char *BOOK_TEXTS[] = {TORAH_GENESIS, TORAH_EXODUS, TORAH_LEVITICUS, TORAH_NUMBERS, TORAH_DEUTERONOMY};
 #define NBOOKS 5
 static id gTextView, gElsTerm, gElsLength, gElsSkip, gSeed, gCalc, gLatex, gStatus;
@@ -41,7 +41,7 @@ static void applyFont(void) { vmsg1(gTextView, "setFont:", ((id (*)(id, SEL, dou
 static void setStatus(const char *s) { if (gStatus) vmsg1(gStatus, "setStringValue:", str(s)); }
 static void showText(const char *text, bool rtl) {
     vmsg1(gTextView, "setString:", str(text));
-    vmsgl(gTextView, "setAlignment:", rtl ? 4L : 0L); /* natural: hebraico RTL, transliteracao LTR */
+    vmsgl(gTextView, "setAlignment:", rtl ? 3L : 0L); /* NSTextAlignmentJustified: texto justificado */
     vmsgl(gTextView, "setBaseWritingDirection:", rtl ? -1L : 0L);
     applyFont();
     Range top = {0, 0};
@@ -58,27 +58,9 @@ static char *buildDisplay(const char *text) {
         const char *line = p; while (*p && *p != '\n') p++;
         size_t lineLen = (size_t)(p - line); if (*p) p++;
         if (len + lineLen + 4096 > cap) { while (len + lineLen + 4096 > cap) cap *= 2; out = realloc(out, cap); }
-        memcpy(out + len, line, lineLen); len += lineLen; out[len++] = '\n'; out[len] = 0;
         if (!lineLen || !isdigit((unsigned char)line[0])) continue;
-        const char *space = memchr(line, ' ', lineLen); if (!space) continue;
-        /* linha de transliteracao: ref + palavras em letras portuguesas */
-        size_t refLen = (size_t)(space - line);
-        memcpy(out + len, line, refLen); len += refLen; out[len++] = ' '; out[len] = 0;
-        const char *q = space + 1, *lineEnd = line + lineLen;
-        while (q < lineEnd) {
-            while (q < lineEnd && (*q == ' ' || (q + 1 < lineEnd && (unsigned char)q[0] == 0xD6 && (unsigned char)q[1] == 0xBE))) q += (*q == ' ') ? 1 : 2;
-            const char *w = q;
-            while (q < lineEnd && *q != ' ' && !(q + 1 < lineEnd && (unsigned char)q[0] == 0xD6 && (unsigned char)q[1] == 0xBE)) q++;
-            if (q > w) {
-                char word[256], trans[256]; size_t wl = (size_t)(q - w); if (wl > 250) wl = 250;
-                memcpy(word, w, wl); word[wl] = 0;
-                transliterate(word, trans, sizeof(trans));
-                if (*trans) { size_t tl = strlen(trans); memcpy(out + len, trans, tl); len += tl; out[len++] = ' '; out[len] = 0; }
-            }
-        }
-        out[len++] = '\n'; out[len++] = '\n'; out[len] = 0;
-    }
-    return out;
+        if (!lineLen || !isdigit((unsigned char)line[0])) continue;
+        const char *space = memchr(line, ' ', lineLen); if (!space) continue; if (len) out[len++] = ' '; memcpy(out + len, space + 1, (size_t)(line + lineLen - (space + 1))); len += (size_t)(line + lineLen - (space + 1)); out[len] = 0; continue; } return out;
 }
 static char *gBookDisplay[NBOOKS];
 static void showBookIndex(unsigned long i) {
@@ -91,7 +73,7 @@ static void showTorahFull(void) {
     if (!gFullDisplay) {
         size_t total = 256; for (int i = 0; i < NBOOKS; i++) total += strlen(BOOK_TEXTS[i]) + 8;
         char *all = malloc(total); all[0] = 0;
-        strcat(all, "Tora completa - rolagem hebraica (5 livros)\nTransliteracao abaixo de cada versiculo. Clique numa palavra.\n\n");
+        
         for (int i = 0; i < NBOOKS; i++) { strcat(all, BOOK_TEXTS[i]); strcat(all, "\n\n"); }
         gFullDisplay = buildDisplay(all); free(all);
     }
@@ -491,22 +473,22 @@ static id field(id parent, const char *placeholder, Rect f, id target, const cha
 int main(void) {
     id pool = allocInit("NSAutoreleasePool"); (void)pool;
     id app = msg((id)cls("NSApplication"), "sharedApplication");
-    ((void (*)(id, SEL, long))objc_msgSend)(app, sel("setActivationPolicy:"), 0L);
+    ((void (*)(id, SEL, long))objc_msgSend)(app, sel("setActivationPolicy:"), 0L); id iconPath = ((id (*)(id, SEL, id, id))objc_msgSend)(msg((id)cls("NSBundle"), "mainBundle"), sel("pathForResource:ofType:"), str("AppIcon"), str("icns")); if (iconPath) { id icon = ((id (*)(id, SEL, id))objc_msgSend)(msg((id)cls("NSImage"), "alloc"), sel("initWithContentsOfFile:"), iconPath); if (icon) vmsg1(app, "setApplicationIconImage:", icon); }
     id controller = makeController();
     id window = ((id (*)(id, SEL, Rect, long, long, bool))objc_msgSend)(msg((id)cls("NSWindow"), "alloc"), sel("initWithContentRect:styleMask:backing:defer:"), rect(100, 60, 1040, 720), 1L | 2L | 4L | 8L, 2L, false);
-    vmsg1(window, "setTitle:", str("Codigo da Biblia - Tora"));
+    vmsg1(window, "setTitle:", str("תורה"));
     Size minSize = {760, 560}; ((void (*)(id, SEL, Size))objc_msgSend)(window, sel("setMinSize:"), minSize);
     id content = msg(window, "contentView");
     /* Esquerda: recursos */
     id sidebar = viewWithFrame("NSView", rect(0, 0, 280, 720));
     vmsgl(sidebar, "setAutoresizingMask:", 16L); vmsg1(content, "addSubview:", sidebar);
-    label(sidebar, "Tora", rect(20, 676, 240, 32), 26, true);
-    label(sidebar, "Ebook completo - Sefaria", rect(20, 652, 240, 20), 13, false);
+    label(sidebar, "תורה", rect(20, 676, 240, 32), 26, true);
+    label(sidebar, "", rect(20, 652, 240, 20), 13, false);
     id search = viewWithFrame("NSSearchField", rect(20, 618, 240, 28));
     vmsg1(search, "setPlaceholderString:", str("Buscar no texto...")); vmsg1(search, "setTarget:", controller);
     ((void (*)(id, SEL, SEL))objc_msgSend)(search, sel("setAction:"), sel("search:")); vmsg1(sidebar, "addSubview:", search);
     label(sidebar, "Livros", rect(20, 592, 240, 20), 14, true);
-    button(sidebar, "Tora completa (rolagem)", rect(20, 556, 240, 30), controller, "showFull:");
+    button(sidebar, "הכל", rect(20, 556, 240, 30), controller, "showFull:");
     for (int i = 0; i < NBOOKS; i++) button(sidebar, BOOK_TITLES[i], rect(20, 524 - i * 32, 240, 27), controller, "showBook:");
     label(sidebar, "Busca ELS (saltos)", rect(20, 368, 240, 20), 14, true);
     gElsTerm = field(sidebar, "Palavra/frase em hebraico", rect(20, 336, 164, 26), controller, "els:");
