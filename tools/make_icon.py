@@ -1,90 +1,121 @@
 #!/usr/bin/env python3
-"""Icone do app: oliveira 8-bit natural, copa verde-oliva e tronco marrom.
-Gera assets/AppIcon-1024.png, tamanhos menores, AppIcon.icns e AppIcon.svg."""
-import hashlib, math, struct, zlib
+"""Icone do app (ferramenta Python; o app e C puro): oliveira 8-bit
+renderizada da foto assets/olive-reference.png para SVG pixel + PNG/ICNS.
+Silhueta natural da foto (copa irregular, tronco fino retorcido), sem
+formato de cogumelo/bomba atomica. Sem dependencias."""
+import struct, zlib
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
-S, GRID = 1024, 48
-CELL = S / GRID
+S, GRID = 1024, 64
 
-def hash01(x, y):
-    return int(hashlib.md5(bytes((x, y))).hexdigest()[:4], 16) / 65535.0
+def read_png(path):
+    data = Path(path).read_bytes()
+    assert data[:8] == b'\x89PNG\r\n\x1a\n'
+    pos, idat, w, h, depth, ctype = 8, bytearray(), 0, 0, 8, 6
+    while pos < len(data):
+        length, kind = struct.unpack('>I4s', data[pos:pos+8]); pos += 8
+        chunk = data[pos:pos+length]; pos += length + 4
+        if kind == b'IHDR':
+            w, h, depth, ctype = struct.unpack('>IIBB', chunk[:10])
+        elif kind == b'IDAT':
+            idat += chunk
+        elif kind == b'IEND':
+            break
+    assert depth == 8 and ctype in (2, 6), (depth, ctype)
+    ch = 4 if ctype == 6 else 3
+    raw = zlib.decompress(bytes(idat))
+    stride = w * ch
+    out = bytearray(w * h * 4)
+    prev = bytearray(stride)
+    p = 0
+    for y in range(h):
+        filt = raw[p]; p += 1
+        line = bytearray(raw[p:p+stride]); p += stride
+        for i in range(stride):
+            a = line[i-ch] if i >= ch else 0
+            b = prev[i]
+            c = prev[i-ch] if i >= ch else 0
+            if filt == 1: line[i] = (line[i] + a) & 255
+            elif filt == 2: line[i] = (line[i] + b) & 255
+            elif filt == 3: line[i] = (line[i] + (a + b) // 2) & 255
+            elif filt == 4:
+                pa, pb, pc = abs(b-c), abs(a-c), abs(a+b-2*c)
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                line[i] = (line[i] + pr) & 255
+        prev = line
+        for x in range(w):
+            i, o = x * ch, (y * w + x) * 4
+            out[o:o+3] = line[i:i+3]
+            out[o+3] = line[i+3] if ch == 4 else 255
+    return w, h, out
 
-def lerp(a, b, t):
-    return tuple(round(a[i] + (b[i] - a[i]) * t) for i in range(3))
+def is_background(r, g, b):
+    return min(r, g, b) > 218 and max(r, g, b) - min(r, g, b) < 26
 
-def gradient(t):
-    # gradiente verde-oliva natural
-    top, mid, bot = (154, 183, 120), (107, 142, 72), (62, 96, 48)
-    return lerp(top, mid, t * 2) if t < .5 else lerp(mid, bot, (t - .5) * 2)
-
-
-def _seg_dist(x, y, x1, y1, x2, y2):
-    vx, vy = x2 - x1, y2 - y1
-    t = max(0.0, min(1.0, ((x - x1) * vx + (y - y1) * vy) / (vx * vx + vy * vy)))
-    return math.hypot(x - (x1 + t * vx), y - (y1 + t * vy))
-
-def cell_color(x, y):
-    """Oliveira como foto, 8-bit: copa larga, tronco grosso retorcido (gnarled).
-    Verde-oliva e marrom naturais. Grade 48x48."""
-    t = y / (GRID - 1)
-    base = gradient(t)
-    # copa larga e achatada, varios lobos irregulares (guarda-chuva de oliveira)
-    lobes = [(11,14,10,7),(24,10,14,8),(37,14,10,7),(17,17,12,6),(31,17,12,6),(24,15,16,7)]
-    in_canopy = any(((x-cx)/rx)**2 + ((y-cy)/ry)**2 < 1.0 for cx, cy, rx, ry in lobes)
-    in_canopy = in_canopy and hash01(x, y) > 0.05
-    # galhos grossos do tronco para a copa
-    branches = [(24,24,10,16),(24,23,38,16),(24,22,17,13),(24,22,31,13),(23,25,14,19),(25,25,34,19)]
-    in_branch = any(_seg_dist(x, y, *b) < 1.6 for b in branches)
-    # tronco retorcido: centro serpenteia, largura varia com nos/bulbos
-    trunk = False; knot = False; groove = False; highlight = False
-    if 20 <= y <= 43:
-        k = (y - 20) / 23.0
-        center = 24 + 3.2 * math.sin(k * 4.4) - 1.5 * k
-        half = 4.6 - 1.6 * k + 1.1 * math.exp(-((y - 34) / 3.5) ** 2) + 0.7 * math.exp(-((y - 26) / 2.5) ** 2)
-        if abs(x - center) <= half:
-            trunk = True
-            # sulcos da casca seguindo a torcao + luz na borda
-            groove = ((x - center + y * 0.45) % 3.2) < 1.0
-            highlight = (x - center) < -half + 1.4
-            knot = ((x - (center + 0.5)) / 1.6) ** 2 + ((y - 33) / 2.4) ** 2 < 1.0
-    # raizes espalhadas e solo
-    roots = any(_seg_dist(x, y, 23, 42, rx, 46) < 1.3 for rx in (12, 17, 24, 31, 36))
-    ground = y in (45, 46) and 6 <= x <= 42 and hash01(x, 99) > 0.18
-    if in_canopy and not (trunk or in_branch):
-        if hash01(x * 3, y * 7) > 0.94:  # azeitonas azul-vivo
-            return lerp((96, 128, 58), (52, 82, 40), t)  # azeitonas verdes
-        shade = hash01(x, y * 2)
-        # luz no topo da copa, sombra embaixo (gradiente azul)
-        light = max(0.0, 1.0 - y / 24.0)
-        if shade < 0.35:
-            return lerp(base, (196, 218, 154), 0.35 + 0.4 * light)  # folhas ao sol
-        if shade > 0.78 or y > 19:
-            return lerp(base, (44, 74, 38), 0.5)  # folhas em sombra
-        return base
-    if trunk or in_branch or roots:
-        if knot:
-            return (38, 24, 14)  # oco/no escuro do tronco
-        color = lerp((130, 94, 62), (74, 50, 32), t)  # tronco marrom
-        if groove:
-            color = lerp(color, (52, 34, 20), 0.65)  # sulcos da casca
-        if highlight:
-            color = lerp(color, (176, 140, 98), 0.55)  # luz no tronco
-        return color
-    if ground:
-        return lerp((110, 92, 58), (70, 58, 36), t)  # solo marrom
-    return None
-
-def render():
-    px = bytearray(S * S * 4)
+def pixel_grid():
+    w, h, px = read_png(ROOT / 'assets' / 'olive-reference.png')
+    xs, ys = [], []
+    for y in range(h):
+        for x in range(w):
+            i = (y * w + x) * 4
+            if not is_background(px[i], px[i+1], px[i+2]):
+                xs.append(x); ys.append(y)
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    side = max(x1 - x0, y1 - y0) + 1
+    pad = side // 20
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    side += pad * 2
+    x0, y0 = cx - side / 2, cy - side / 2
+    cells = []
     for gy in range(GRID):
+        row = []
         for gx in range(GRID):
-            color = cell_color(gx, gy)
-            if color is None:
+            sx0, sx1 = int(x0 + gx * side / GRID), int(x0 + (gx + 1) * side / GRID)
+            sy0, sy1 = int(y0 + gy * side / GRID), int(y0 + (gy + 1) * side / GRID)
+            acc, n, total = [0, 0, 0], 0, 0
+            for yy in range(max(0, sy0), min(h, sy1)):
+                for xx in range(max(0, sx0), min(w, sx1)):
+                    total += 1
+                    i = (yy * w + xx) * 4
+                    if is_background(px[i], px[i+1], px[i+2]):
+                        continue
+                    for c in range(3): acc[c] += px[i+c]
+                    n += 1
+            if total == 0 or n / total < 0.16:
+                row.append(None); continue
+            color = tuple(max(0, min(255, round((((acc[c] / n) - 128) * 1.3 + 104) / 24) * 24)) for c in range(3))
+            row.append(color)
+        cells.append(row)
+    # remove componentes isolados (marca d'agua/artefatos da foto)
+    seen = [[False] * GRID for _ in range(GRID)]
+    for sy in range(GRID):
+        for sx in range(GRID):
+            if cells[sy][sx] is None or seen[sy][sx]:
                 continue
-            for y in range(round(gy * CELL), round((gy + 1) * CELL)):
-                base = (y * S + round(gx * CELL)) * 4
-                for x in range(round((gx + 1) * CELL) - round(gx * CELL)):
+            stack, comp = [(sx, sy)], []
+            seen[sy][sx] = True
+            while stack:
+                x, y = stack.pop(); comp.append((x, y))
+                for dy in (-1, 0, 1):
+                    for dx in (-1, 0, 1):
+                        nx, ny = x + dx, y + dy
+                        if 0 <= nx < GRID and 0 <= ny < GRID and not seen[ny][nx] and cells[ny][nx] is not None:
+                            seen[ny][nx] = True; stack.append((nx, ny))
+            if len(comp) < 24:
+                for x, y in comp:
+                    cells[y][x] = None
+    print('foto', w, h, 'recorte', round(x0), round(y0), side)
+    return cells
+
+def render(cells):
+    px = bytearray(S * S * 4)
+    cell = S / GRID
+    for gy, row in enumerate(cells):
+        for gx, color in enumerate(row):
+            if color is None: continue
+            for y in range(round(gy * cell), round((gy + 1) * cell)):
+                base = (y * S + round(gx * cell)) * 4
+                for x in range(round((gx + 1) * cell) - round(gx * cell)):
                     i = base + x * 4
                     px[i:i+4] = bytes((*color, 255))
     return px
@@ -100,8 +131,7 @@ def write_png(path, size, px, src=S):
                 base = ((y * step + dy) * src + x * step) * 4
                 for dx in range(step):
                     i = base + dx * 4
-                    for c in range(4):
-                        acc[c] += px[i + c]
+                    for c in range(4): acc[c] += px[i+c]
             n = step * step
             raw += bytes(v // n for v in acc)
     def chunk(kind, data):
@@ -113,25 +143,26 @@ def write_png(path, size, px, src=S):
     Path(path).write_bytes(png)
     return png
 
-def write_svg():
-    rects = []
-    for gy in range(GRID):
+def write_svg(cells):
+    cell = S / GRID; rects = []
+    for gy, row in enumerate(cells):
         gx = 0
         while gx < GRID:
-            color = cell_color(gx, gy)
+            color = row[gx]
             if color is None:
                 gx += 1; continue
             start = gx
-            while gx < GRID and cell_color(gx, gy) == color:
-                gx += 1
+            while gx < GRID and row[gx] == color: gx += 1
             rects.append('<rect x="%.2f" y="%.2f" width="%.2f" height="%.2f" fill="#%02x%02x%02x"/>'
-                         % (start * CELL, gy * CELL, (gx - start) * CELL, CELL, *color))
+                         % (start * cell, gy * cell, (gx - start) * cell, cell, *color))
     svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" shape-rendering="crispEdges">'
            + ''.join(rects) + '</svg>\n')
     (ROOT / 'assets' / 'AppIcon.svg').write_text(svg)
+    print('AppIcon.svg rects', len(rects))
 
 def main():
-    px = render()
+    cells = pixel_grid()
+    px = render(cells)
     sizes = {1024: 'ic10', 512: 'ic09', 256: 'ic08', 128: 'ic07', 64: 'ic12', 32: 'ic11'}
     entries = []
     for size, kind in sizes.items():
@@ -142,7 +173,7 @@ def main():
     for kind, png in entries:
         icns += kind.encode() + struct.pack('>I', 8 + len(png)) + png
     (ROOT / 'assets' / 'AppIcon.icns').write_bytes(bytes(icns))
-    write_svg()
+    write_svg(cells)
     print('AppIcon.icns', len(icns))
 
 if __name__ == '__main__':
