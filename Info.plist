@@ -15,11 +15,8 @@
     <key>CFBundleShortVersionString</key>
     <string>1.0</string>
     <key>CFBundleIconFile</key>
-    <string>AppIcon</string>
-    <key>CFBundleIconName</key>
-    <string>AppIcon</string>
-    <key>LSMinimumSystemVersion</key>
-    <string>10.13</string>
+    <string>AppIcon.icns</string>
+    <key>LSMinimumSystemVersion</key><string>10.13</string>
     <key>NSHighResolutionCapable</key>
     <true/>
 </dict>
