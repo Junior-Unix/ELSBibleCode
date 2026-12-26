@@ -6,7 +6,7 @@ LDFLAGS := -framework Cocoa -lobjc
 
 all: $(BIN)
 
-$(BIN): src/main.c Info.plist
+$(BIN): src/main.c src/torah_embedded.h Info.plist
 	mkdir -p $(APP)/Contents/MacOS
 	cp Info.plist $(APP)/Contents/Info.plist
 	$(CC) $(CFLAGS) src/main.c -o $(BIN) $(LDFLAGS)
