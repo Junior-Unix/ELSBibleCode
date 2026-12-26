@@ -174,7 +174,7 @@ static void transliterate(const char *word, char *out, size_t outCap) {
             case 0x05D0: case 0x05E2: cons = ""; break; /* alef, ayin */
             case 0x05D1: cons = dagesh ? "b" : "v"; break;
             case 0x05D2: cons = "g"; break; case 0x05D3: cons = "d"; break;
-            case 0x05D4: cons = (vowel || dagesh) ? "h" : ""; break;
+            case 0x05D4: cons = (vowel || dagesh || prevVowel == 'a') ? "h" : ""; break;
             case 0x05D5: cons = vowel == 'o' ? "" : (dagesh && !vowel ? "" : "v"); if (dagesh && !vowel) vowel = 'u'; break;
             case 0x05D6: cons = "z"; break; case 0x05D7: cons = "kh"; break;
             case 0x05D8: cons = "t"; break;
@@ -222,6 +222,26 @@ static char *appendf(char *buf, size_t *len, size_t *cap, const char *fmt, ...) 
     if (*len + add + 1 > *cap) { while (*len + add + 1 > *cap) *cap *= 2; buf = realloc(buf, *cap); }
     memcpy(buf + *len, tmp, add + 1); *len += add; return buf;
 }
+
+/* Palavra ELS em hebraico + transliteracao alfanumerica. */
+static void elsWordStrings(const uint32_t *query, size_t qlen, const char *term, char *hebrew, size_t hebrewCap, char *trans, size_t transCap) {
+    size_t hl = 0; hebrew[0] = 0;
+    for (size_t i = 0; i < qlen && hl + 3 < hebrewCap; i++) {
+        hebrew[hl++] = (char)(0xC0 | (query[i] >> 6));
+        hebrew[hl++] = (char)(0x80 | (query[i] & 0x3F));
+        hebrew[hl] = 0;
+    }
+    bool hasVowels = false;
+    const char *q = term;
+    while (*q) { uint32_t cp = decodeUtf8(&q); if (cp >= 0x05B0 && cp <= 0x05BD) hasVowels = true; }
+    if (hasVowels) { transliterate(term, trans, transCap); if (*trans) return; }
+    static const char *letters[] = {"a","b","g","d","h","v","z","kh","t","y","k","kh","l","m","m","n","n","s","","f","p","ts","ts","q","r","sh","t"};
+    trans[0] = 0; size_t tl = 0;
+    for (size_t i = 0; i < qlen; i++) {
+        const char *part = (query[i] >= 0x05D0 && query[i] <= 0x05EA) ? letters[query[i] - 0x05D0] : "";
+        tl += (size_t)snprintf(trans + tl, transCap - tl, "%s", part);
+    }
+}
 static void onEls(id self, SEL cmd, id sender) {
     (void)self; (void)cmd; (void)sender; buildLetters();
     const char *term = utf8(gElsTerm); uint32_t query[64]; size_t qlen = 0;
@@ -250,8 +270,9 @@ static void onEls(id self, SEL cmd, id sender) {
     char intervalDesc[2048] = ""; size_t idLen = 0;
     for (int i = 0; i < nIntervals && idLen < 1900; i++) idLen += (size_t)snprintf(intervalDesc + idLen, sizeof(intervalDesc) - idLen, "%s%ld", i ? ", " : "", intervals[i]);
     size_t start = 0;
+    char elsHebrew[256], elsTrans[256]; elsWordStrings(query, qlen, term, elsHebrew, sizeof(elsHebrew), elsTrans, sizeof(elsTrans));
     size_t cap = 8192, len = 0; char *out = malloc(cap); out[0] = 0;
-    out = appendf(out, &len, &cap, "Busca ELS: %s\nLetras da Tora (sem nikud, finais normalizadas): %zu\nSeed/formula: %s\nIntervalos (%d): %s\n\n", term, gNLetters, *seedText ? seedText : "(vazio)", nIntervals, intervalDesc);
+    out = appendf(out, &len, &cap, "Busca ELS: %s (%s)\nResultados: ate 100 palavras, hebraico + transliteracao alfanumerica\nLetras da Tora (sem nikud, finais normalizadas): %zu\nSeed/formula: %s\nIntervalos (%d): %s\n\n", elsHebrew, elsTrans, gNLetters, *seedText ? seedText : "(vazio)", nIntervals, intervalDesc);
     long found = 0, shown = 0;
     for (size_t i = 0; i < gNLetters; i++) {
         size_t pos = (start + i) % gNLetters;
@@ -263,10 +284,10 @@ static void onEls(id self, SEL cmd, id sender) {
             size_t k = 1; while (k < qlen && gLetters[(long)pos + step * (long)k] == query[k]) k++;
             if (k != qlen) continue;
             found++;
-            if (shown < 100) { shown++; out = appendf(out, &len, &cap, "%ld. %s %s - letra %zu, salto %+ld\n", found, BOOK_TITLES[gLetterBook[pos]], gRefs[gLetterRef[pos]], pos, step); }
+            if (shown < 100) { shown++; out = appendf(out, &len, &cap, "%ld. %s (%s) - %s %s, letra %zu, salto %+ld\n", found, elsHebrew, elsTrans, BOOK_TITLES[gLetterBook[pos]], gRefs[gLetterRef[pos]], pos, step); }
         } }
     }
-    out = appendf(out, &len, &cap, "\nTotal: %ld ocorrencia(s)%s.\n", found, found > shown ? " (mostrando 100)" : "");
+    out = appendf(out, &len, &cap, "\nTotal: %ld ocorrencia(s)%s.\n", found, found > shown ? " (mostrando as primeiras 100 palavras)" : "");
     showText(out, false); free(out);
     char st[128]; snprintf(st, sizeof(st), "ELS: %ld ocorrencia(s).", found); setStatus(st);
 }
