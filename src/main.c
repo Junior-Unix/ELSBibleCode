@@ -302,7 +302,7 @@ static void onEls(id self, SEL cmd, id sender) {
         if (qlens[w] < 1 || qlens[w] > 100) { setStatus("ELS: palavra deve ter 1-100 letras."); return; }
     }
     long skipIn = strtol(utf8(gElsSkip), NULL, 10);
-    const char *seedText = utf8(gElsSeed);
+    const char *seedText = utf8(gSeed);
     while (*seedText == ' ') seedText++;
     /* Seed/formula drives the search intervals:
        - formula in n (ex.: 7*n+1, n*n, 2^n): intervals = formula(1..50)
