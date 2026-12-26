@@ -35,7 +35,7 @@ static const char *utf8(id o) { id s = msg(o, "stringValue"); return s ? ((const
 static const char *BOOK_TITLES[] = {"Bereshit (Genesis)", "Shemot (Exodo)", "Vayikra (Levitico)", "Bemidbar (Numeros)", "Devarim (Deuteronomio)"};
 static const char *BOOK_TEXTS[] = {TORAH_GENESIS, TORAH_EXODUS, TORAH_LEVITICUS, TORAH_NUMBERS, TORAH_DEUTERONOMY};
 #define NBOOKS 5
-static id gTextView, gElsTerm, gElsSkip, gSeed, gCalc, gLatex, gStatus;
+static id gTextView, gElsTerm, gElsLength, gElsSkip, gSeed, gCalc, gLatex, gStatus;
 static double gFontSize = 20.0;
 static void applyFont(void) { vmsg1(gTextView, "setFont:", ((id (*)(id, SEL, double))objc_msgSend)((id)cls("NSFont"), sel("systemFontOfSize:"), gFontSize)); }
 static void setStatus(const char *s) { if (gStatus) vmsg1(gStatus, "setStringValue:", str(s)); }
@@ -244,9 +244,16 @@ static void elsWordStrings(const uint32_t *query, size_t qlen, const char *term,
 }
 static void onEls(id self, SEL cmd, id sender) {
     (void)self; (void)cmd; (void)sender; buildLetters();
-    const char *term = utf8(gElsTerm); uint32_t query[64]; size_t qlen = 0;
-    const char *p = term; while (*p && qlen < 64) { uint32_t cp = decodeUtf8(&p); if (isHebrewLetter(cp)) query[qlen++] = normalizeHebrew(cp); }
-    if (qlen < 2) { setStatus("ELS: digite termo em hebraico (2+ letras)."); return; }
+    const char *term = utf8(gElsTerm); uint32_t query[100]; size_t qlen = 0;
+    /* ELS: somente letras hebraicas do texto bruto, sem interlinear/transliteracao. */
+    const char *p = term; while (*p && qlen < 100) { uint32_t cp = decodeUtf8(&p); if (isHebrewLetter(cp)) query[qlen++] = normalizeHebrew(cp); }
+    long chosenLength = strtol(utf8(gElsLength), NULL, 10);
+    if (chosenLength < 0 || chosenLength > 100) { setStatus("ELS: comprimento deve ser 1-100."); return; }
+    if (chosenLength > 0) {
+        if (qlen < (size_t)chosenLength) { setStatus("ELS: termo menor que o comprimento escolhido (1-100)."); return; }
+        qlen = (size_t)chosenLength; /* usuario escolhe o comprimento da palavra: 1-100 */
+    }
+    if (qlen < 1 || qlen > 100) { setStatus("ELS: digite palavra em hebraico (1-100 letras)."); return; }
     long skipIn = strtol(utf8(gElsSkip), NULL, 10);
     const char *seedText = utf8(gSeed);
     while (*seedText == ' ') seedText++;
@@ -270,9 +277,9 @@ static void onEls(id self, SEL cmd, id sender) {
     char intervalDesc[2048] = ""; size_t idLen = 0;
     for (int i = 0; i < nIntervals && idLen < 1900; i++) idLen += (size_t)snprintf(intervalDesc + idLen, sizeof(intervalDesc) - idLen, "%s%ld", i ? ", " : "", intervals[i]);
     size_t start = 0;
-    char elsHebrew[256], elsTrans[256]; elsWordStrings(query, qlen, term, elsHebrew, sizeof(elsHebrew), elsTrans, sizeof(elsTrans));
+    char elsHebrew[512], elsTrans[256]; elsWordStrings(query, qlen, term, elsHebrew, sizeof(elsHebrew), elsTrans, sizeof(elsTrans)); (void)elsTrans;
     size_t cap = 8192, len = 0; char *out = malloc(cap); out[0] = 0;
-    out = appendf(out, &len, &cap, "Busca ELS: %s (%s)\nResultados: ate 100 palavras, hebraico + transliteracao alfanumerica\nLetras da Tora (sem nikud, finais normalizadas): %zu\nSeed/formula: %s\nIntervalos (%d): %s\n\n", elsHebrew, elsTrans, gNLetters, *seedText ? seedText : "(vazio)", nIntervals, intervalDesc);
+    out = appendf(out, &len, &cap, "Busca ELS: %s\nComprimento escolhido: %zu letra(s) (1-100)\nResultados: ate 100 palavras, somente letras hebraicas, sem interlinear\nLetras da Tora (sem nikud, finais normalizadas): %zu\nSeed/formula: %s\nIntervalos (%d): %s\n\n", elsHebrew, qlen, gNLetters, *seedText ? seedText : "(vazio)", nIntervals, intervalDesc);
     long found = 0, shown = 0;
     for (size_t i = 0; i < gNLetters; i++) {
         size_t pos = (start + i) % gNLetters;
@@ -284,7 +291,7 @@ static void onEls(id self, SEL cmd, id sender) {
             size_t k = 1; while (k < qlen && gLetters[(long)pos + step * (long)k] == query[k]) k++;
             if (k != qlen) continue;
             found++;
-            if (shown < 100) { shown++; out = appendf(out, &len, &cap, "%ld. %s (%s) - %s %s, letra %zu, salto %+ld\n", found, elsHebrew, elsTrans, BOOK_TITLES[gLetterBook[pos]], gRefs[gLetterRef[pos]], pos, step); }
+            if (shown < 100) { shown++; out = appendf(out, &len, &cap, "%ld. %s - %s %s, letra %zu, salto %+ld\n", found, elsHebrew, BOOK_TITLES[gLetterBook[pos]], gRefs[gLetterRef[pos]], pos, step); }
         } }
     }
     out = appendf(out, &len, &cap, "\nTotal: %ld ocorrencia(s)%s.\n", found, found > shown ? " (mostrando as primeiras 100 palavras)" : "");
@@ -436,7 +443,8 @@ int main(void) {
     button(sidebar, "Tora completa (rolagem)", rect(20, 556, 240, 30), controller, "showFull:");
     for (int i = 0; i < NBOOKS; i++) button(sidebar, BOOK_TITLES[i], rect(20, 524 - i * 32, 240, 27), controller, "showBook:");
     label(sidebar, "Busca ELS (saltos)", rect(20, 368, 240, 20), 14, true);
-    gElsTerm = field(sidebar, "Termo em hebraico", rect(20, 336, 240, 26), controller, "els:");
+    gElsTerm = field(sidebar, "Palavra em hebraico", rect(20, 336, 164, 26), controller, "els:");
+    gElsLength = field(sidebar, "Letras 1-100", rect(192, 336, 68, 26), controller, "els:");
     gElsSkip = field(sidebar, "Salto", rect(20, 304, 80, 26), NULL, NULL);
     gSeed = field(sidebar, "Seed: 7*n+1", rect(108, 304, 92, 26), NULL, NULL);
     button(sidebar, "ELS", rect(204, 304, 56, 26), controller, "els:");
