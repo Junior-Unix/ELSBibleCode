@@ -10,7 +10,7 @@ $(BIN): src/main.c src/torah_embedded.h Info.plist assets/AppIcon.icns
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
 	cp Info.plist $(APP)/Contents/Info.plist
 	cp assets/AppIcon.icns $(APP)/Contents/Resources/AppIcon.icns
-	$(CC) $(CFLAGS) src/main.c -o $(BIN) $(LDFLAGS)
+	$(CC) $(CFLAGS) src/main.c -o $(BIN) $(LDFLAGS) && codesign --force --deep --sign - $(APP) && touch $(APP)
 
 run: $(BIN)
 	open $(APP)
