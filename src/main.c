@@ -68,6 +68,28 @@ static void showBookIndex(unsigned long i) {
     if (!gBookDisplay[i]) gBookDisplay[i] = buildDisplay(BOOK_TEXTS[i]);
     showText(gBookDisplay[i], true); setStatus(BOOK_TITLES[i]);
 }
+static size_t gHlPos, gHlCount; static long gHlStep; static bool isHebrewLetter(uint32_t cp);
+static void applyHighlight(void) {
+  if (!gHlCount || !gHlStep) return;
+  id text = msg(gTextView, "string");
+  unsigned long textLen = ((unsigned long (*)(id, SEL))objc_msgSend)(text, sel("length"));
+  id storage = msg(gTextView, "textStorage");
+  id yellow = msg((id)cls("NSColor"), "yellowColor");
+  size_t letter = 0, next = 0; long target = (long)gHlPos; unsigned long first = 0;
+  msg(storage, "beginEditing");
+  for (unsigned long i = 0; i < textLen && next < gHlCount; i++) {
+    unsigned short c = ((unsigned short (*)(id, SEL, unsigned long))objc_msgSend)(text, sel("characterAtIndex:"), i);
+    if (!isHebrewLetter(c)) continue;
+    if ((long)letter == target) {
+      Range r = {i, 1}; if (!next) first = i;
+      ((void (*)(id, SEL, id, id, Range))objc_msgSend)(storage, sel("addAttribute:value:range:"), str("NSBackgroundColor"), yellow, r);
+      next++; target += gHlStep;
+    }
+    letter++;
+  }
+  msg(storage, "endEditing");
+  if (next) { Range r = {first, 1}; ((void (*)(id, SEL, Range))objc_msgSend)(gTextView, sel("scrollRangeToVisible:"), r); }
+}
 static char *gFullDisplay;
 static void showTorahFull(void) {
     if (!gFullDisplay) {
@@ -77,7 +99,7 @@ static void showTorahFull(void) {
         for (int i = 0; i < NBOOKS; i++) { strcat(all, BOOK_TEXTS[i]); strcat(all, "\n\n"); }
         gFullDisplay = buildDisplay(all); free(all);
     }
-    showText(gFullDisplay, true);
+    showText(gFullDisplay, true); applyHighlight();
     setStatus("Tora completa. Clique numa palavra hebraica.");
 }
 static void onFull(id self, SEL cmd, id sender) { (void)self; (void)cmd; (void)sender; showTorahFull(); }
@@ -87,7 +109,7 @@ static void onSmaller(id self, SEL cmd, id sender) { (void)self; (void)cmd; (voi
 static void onSearch(id self, SEL cmd, id sender) {
     (void)self; (void)cmd;
     id query = msg(sender, "stringValue"), text = msg(gTextView, "string");
-    if (!query || !text) return;
+    if (!query || !text) return; if (!((unsigned long (*)(id, SEL))objc_msgSend)(query, sel("length"))) { showTorahFull(); return; }
     Range r = ((Range (*)(id, SEL, id, unsigned long))objc_msgSend)(text, sel("rangeOfString:options:"), query, 1UL);
     if (r.location == (unsigned long)-1) { setStatus("Nao encontrado."); return; }
     ((void (*)(id, SEL, Range))objc_msgSend)(gTextView, sel("setSelectedRange:"), r);
@@ -227,7 +249,7 @@ static void elsWordStrings(const uint32_t *query, size_t qlen, const char *term,
 
 /* Janela de resultados (separada da rolagem principal). */
 static id gResultsWindow, gResultsTextView;
-static void showResultsWindow(const char *title, const char *text) {
+static void showResultsWindow(const char *title, const char *text) { showText(text, false); setStatus(title); return;
     if (!gResultsWindow) {
         gResultsWindow = ((id (*)(id, SEL, Rect, long, long, bool))objc_msgSend)(msg((id)cls("NSWindow"), "alloc"), sel("initWithContentRect:styleMask:backing:defer:"), rect(180, 120, 780, 640), 1L | 2L | 4L | 8L, 2L, false);
         vmsgb(gResultsWindow, "setReleasedWhenClosed:", false);
@@ -273,8 +295,8 @@ static void onEls(id self, SEL cmd, id sender) {
         if (qlen) { qlens[nWords] = qlen; elsWordStrings(queries[nWords], qlen, "", hebrewWords[nWords], 512, transWords[nWords], 512); nWords++; }
     }
     long chosenLength = strtol(utf8(gElsLength), NULL, 10);
-    if (chosenLength < 0 || chosenLength > 100) { setStatus("ELS: comprimento deve ser 1-100."); return; }
-    if (!nWords) { if (chosenLength <= 0) { setStatus("ELS: digite uma palavra ou defina Letras (1-100) para gerar a frase."); return; } buildLetters(); nWords = 1; qlens[0] = 1; queries[0][0] = gLetters[0]; elsWordStrings(queries[0], 1, "", hebrewWords[0], 512, transWords[0], 512); }
+    if (chosenLength < 0 || chosenLength > 100) { setStatus("ELS: comprimento deve ser 0-100."); return; }
+    if (!nWords) { if (chosenLength <= 0) { showTorahFull(); return; } buildLetters(); nWords = 1; qlens[0] = 1; queries[0][0] = gLetters[0]; elsWordStrings(queries[0], 1, "", hebrewWords[0], 512, transWords[0], 512); }
     for (int w = 0; w < nWords; w++) {
         if (chosenLength > 0) {
             if (qlens[w] > (size_t)chosenLength) qlens[w] = (size_t)chosenLength;
@@ -324,7 +346,7 @@ static void onEls(id self, SEL cmd, id sender) {
         }
         foundCounts[w] = found;
     }
-    if (chosenLength > 0) for (int w = 0; w < nWords; w++) if (qlens[w] < (size_t)chosenLength && foundCounts[w]) { long shown = foundCounts[w] < 100 ? foundCounts[w] : 100; for (long i = 0; i < shown; i++) { long pos = (long)hits[w][i].pos, step = hits[w][i].step, end = pos + step * (chosenLength - 1); if (end < 0 || end >= (long)gNLetters) continue; for (long k = 0; k < chosenLength; k++) queries[w][k] = gLetters[pos + step * k]; qlens[w] = (size_t)chosenLength; elsWordStrings(queries[w], qlens[w], "", hebrewWords[w], 512, transWords[w], 512); hits[w][0] = hits[w][i]; break; } } size_t cap = 16384, len = 0; char *out = malloc(cap); out[0] = 0;
+    if (chosenLength > 0) for (int w = 0; w < nWords; w++) if (qlens[w] < (size_t)chosenLength && foundCounts[w]) { long shown = foundCounts[w] < 100 ? foundCounts[w] : 100; for (long i = 0; i < shown; i++) { long pos = (long)hits[w][i].pos, step = hits[w][i].step, end = pos + step * (chosenLength - 1); if (end < 0 || end >= (long)gNLetters) continue; for (long k = 0; k < chosenLength; k++) queries[w][k] = gLetters[pos + step * k]; qlens[w] = (size_t)chosenLength; elsWordStrings(queries[w], qlens[w], "", hebrewWords[w], 512, transWords[w], 512); hits[w][0] = hits[w][i]; break; } } if (nWords && foundCounts[0]) { gHlPos = hits[0][0].pos; gHlStep = hits[0][0].step; gHlCount = qlens[0]; } size_t cap = 16384, len = 0; char *out = malloc(cap); out[0] = 0;
     out = appendf(out, &len, &cap, "Resultados ELS\nLetras da Tora (sem nikud, finais normalizadas): %zu\nComprimento por palavra: %s%ld letra(s) (1-100)\nSeed/formula: %s\nIntervalos (%d): %s\nSomente letras hebraicas, sem interlinear. Ate 100 palavras por termo.\n\n", gNLetters, chosenLength ? "" : "palavra inteira, ate ", chosenLength ? chosenLength : 100L, *seedText ? seedText : "(vazio)", nIntervals, intervalDesc);
     /* Frase construida: palavras encontradas, na ordem digitada. */
     out = appendf(out, &len, &cap, "Frase construida:\n");
@@ -492,7 +514,7 @@ int main(void) {
     for (int i = 0; i < NBOOKS; i++) button(sidebar, BOOK_TITLES[i], rect(20, 524 - i * 32, 240, 27), controller, "showBook:");
     label(sidebar, "Busca ELS (saltos)", rect(20, 368, 240, 20), 14, true);
     gElsTerm = field(sidebar, "Palavra/frase em hebraico", rect(20, 336, 164, 26), controller, "els:");
-    gElsLength = field(sidebar, "Letras 1-100", rect(192, 336, 68, 26), controller, "els:");
+    gElsLength = field(sidebar, "Letras 0-100", rect(192, 336, 68, 26), controller, "els:");
     gElsSkip = field(sidebar, "Salto", rect(20, 304, 80, 26), NULL, NULL);
     gSeed = field(sidebar, "Seed: 7*n+1", rect(108, 304, 92, 26), NULL, NULL);
     button(sidebar, "ELS", rect(204, 304, 56, 26), controller, "els:");
