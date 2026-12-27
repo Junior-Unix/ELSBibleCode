@@ -37,7 +37,7 @@ static id viewWithFrame(const char *n, Rect f) { return ((id (*)(id, SEL, Rect))
 static Rect rect(double x, double y, double w, double h) { Rect r = {{x, y}, {w, h}}; return r; }
 static const char *utf8(id o) { id s = msg(o, "stringValue"); return s ? ((const char *(*)(id, SEL))objc_msgSend)(s, sel("UTF8String")) : ""; }
 
-static id gField, gTextView, gStatus, gExample;
+static id gField, gTextView, gStatus, gExample, gSeed;
 static void setStatus(const char *s) { if (gStatus) vmsg1(gStatus, "setStringValue:", str(s)); }
 
 /* ---------- Tora embutida: so letras, consultadas sem renderizar ---------- */
@@ -299,6 +299,46 @@ static id phraseAttributed(const uint32_t *seq, size_t n) {
 static void onSearch(id self, SEL cmd, id sender) {
     (void)self; (void)cmd; (void)sender;
     const char *expr = utf8(gField);
+    bool seedOn = gSeed && ((long (*)(id, SEL))objc_msgSend)(gSeed, sel("state")) == 1;
+    if (seedOn) {
+        /* Seed apertado: cada digito escrito e o salto ate a proxima letra
+           (0 vale 10). Ex.: 314159 anda 3, depois 1, depois 4... */
+        buildLetters();
+        size_t capSeq = 1024, shown = 0;
+        uint32_t *seq = malloc(capSeq * sizeof(uint32_t));
+        long long pos = 0;
+        for (const char *c = expr; *c && shown < MAX_SHOWN; c++) {
+            if (*c < '0' || *c > '9') continue;
+            pos += (*c == '0' ? 10 : *c - '0');
+            if (pos >= (long long)gNLetters) break;
+            if (shown == capSeq) { capSeq *= 2; seq = realloc(seq, capSeq * sizeof(uint32_t)); }
+            seq[shown++] = gLetters[pos];
+        }
+        if (!shown) { free(seq); setStatus("Seed: escreva digitos no campo. Ex.: 314159265358979"); return; }
+        char *out = malloc(shown * 2 + shown / 30 + 256); size_t len = 0;
+        for (size_t i = 0; i < shown; i++) {
+            if (i && i % 30 == 0) out[len++] = '\n';
+            uint32_t cp = seq[i];
+            out[len++] = (char)(0xC0 | (cp >> 6));
+            out[len++] = (char)(0x80 | (cp & 0x3F));
+        }
+        out[len] = 0;
+        size_t covered = 0;
+        char *words = segmentWords(seq, shown, &covered);
+        out = realloc(out, len + strlen(words) + 1); strcat(out, words); free(words);
+        id attr = allocInit("NSMutableAttributedString");
+        appendAttr(attr, out, false); free(out);
+        vmsg1(attr, "appendAttributedString:", phraseAttributed(seq, shown));
+        free(seq);
+        vmsg1(msg(gTextView, "textStorage"), "setAttributedString:", attr);
+        Range top = {0, 0};
+        ((void (*)(id, SEL, Range))objc_msgSend)(gTextView, sel("scrollRangeToVisible:"), top);
+        char st[256];
+        snprintf(st, sizeof(st), "Seed: %zu digitos, %zu letras; dicionario cobre %zu%%.",
+                 shown, shown, shown ? covered * 100 / shown : 0);
+        setStatus(st);
+        return;
+    }
     static char converted[4096];
     latexConvert(expr, converted, sizeof(converted));
     gExpr = converted; gCalcError = false; gVar = 0;
@@ -411,6 +451,14 @@ static void onScan(id self, SEL cmd, id sender) {
     setStatus(st);
 }
 
+static void onSeed(id self, SEL cmd, id sender) {
+    (void)self; (void)cmd;
+    bool on = ((long (*)(id, SEL))objc_msgSend)(sender, sel("state")) == 1;
+    if (gExample) vmsg1(gExample, "setStringValue:", str(on
+        ? "Seed ligado: cada digito e um salto. Ex.: 314159265358979323846"
+        : "Seed desligado: o campo e calculadora, o resultado inteiro e o salto."));
+}
+
 /* Teclado cientifico: cada tecla insere seu texto no campo. */
 static void onKey(id self, SEL cmd, id sender) {
     (void)self; (void)cmd;
@@ -459,6 +507,7 @@ static id makeController(void) {
     class_addMethod(c, sel("search:"), (IMP)onSearch, "v@:@");
     class_addMethod(c, sel("key:"), (IMP)onKey, "v@:@");
     class_addMethod(c, sel("scan:"), (IMP)onScan, "v@:@");
+    class_addMethod(c, sel("seed:"), (IMP)onSeed, "v@:@");
     objc_registerClassPair(c);
     return allocInit("TorahController");
 }
@@ -480,16 +529,20 @@ int main(void) {
     Size minSize = {560, 420}; ((void (*)(id, SEL, Size))objc_msgSend)(window, sel("setMinSize:"), minSize);
     id content = msg(window, "contentView");
     label(content, "Salto (calculadora cientifica, aceita LaTeX)", rect(24, 728, 600, 24), 15, true);
-    gField = viewWithFrame("NSTextField", rect(24, 692, 640, 30));
+    gField = viewWithFrame("NSTextField", rect(24, 692, 520, 30));
     vmsg1(gField, "setPlaceholderString:", str("Ex.: 50, 7*7+1, \\frac{100}{2}, \\int_{0}^{10} x dx"));
     vmsg1(gField, "setTarget:", controller);
     ((void (*)(id, SEL, SEL))objc_msgSend)(gField, sel("setAction:"), sel("search:"));
     vmsg1(content, "addSubview:", gField);
+    gSeed = ((id (*)(id, SEL, id, id, SEL))objc_msgSend)((id)cls("NSButton"), sel("buttonWithTitle:target:action:"), str("Seed"), controller, sel("seed:"));
+    ((void (*)(id, SEL, long))objc_msgSend)(gSeed, sel("setButtonType:"), 1L); /* push on/off: fica apertado */
+    ((void (*)(id, SEL, Rect))objc_msgSend)(gSeed, sel("setFrame:"), rect(552, 692, 80, 30));
+    vmsg1(content, "addSubview:", gSeed);
     id button = ((id (*)(id, SEL, id, id, SEL))objc_msgSend)((id)cls("NSButton"), sel("buttonWithTitle:target:action:"), str("Buscar"), controller, sel("search:"));
-    ((void (*)(id, SEL, Rect))objc_msgSend)(button, sel("setFrame:"), rect(676, 692, 78, 30));
+    ((void (*)(id, SEL, Rect))objc_msgSend)(button, sel("setFrame:"), rect(640, 692, 82, 30));
     vmsg1(content, "addSubview:", button);
     id scanButton = ((id (*)(id, SEL, id, id, SEL))objc_msgSend)((id)cls("NSButton"), sel("buttonWithTitle:target:action:"), str("Varrer"), controller, sel("scan:"));
-    ((void (*)(id, SEL, Rect))objc_msgSend)(scanButton, sel("setFrame:"), rect(758, 692, 78, 30));
+    ((void (*)(id, SEL, Rect))objc_msgSend)(scanButton, sel("setFrame:"), rect(730, 692, 82, 30));
     vmsg1(content, "addSubview:", scanButton);
     gExample = label(content, "", rect(24, 664, 812, 22), 13, false);
 
