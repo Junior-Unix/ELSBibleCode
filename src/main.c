@@ -64,7 +64,7 @@ static void buildLetters(void) {
 }
 
 /* ---------- Calculadora cientifica: o resultado e o salto ---------- */
-static const char *gExpr; static bool gCalcError;
+static const char *gExpr; static bool gCalcError; static double gVar;
 static double parseExpr(void);
 static void skipSpaces(void) { while (*gExpr == ' ') gExpr++; }
 static double parsePrimary(void) {
@@ -74,9 +74,27 @@ static double parsePrimary(void) {
     if (*gExpr == '+') { gExpr++; return parsePrimary(); }
     if (isdigit((unsigned char)*gExpr) || *gExpr == '.') { char *end; double v = strtod(gExpr, &end); gExpr = end; return v; }
     char name[16]; int n = 0; while (isalpha((unsigned char)*gExpr) && n < 15) name[n++] = *gExpr++; name[n] = 0;
+    if (!strcmp(name, "x") || !strcmp(name, "i") || !strcmp(name, "n")) return gVar;
     if (!strcmp(name, "pi")) return 3.141592653589793;
     if (!strcmp(name, "e")) return 2.718281828459045;
     skipSpaces(); if (*gExpr != '(') { gCalcError = true; return 0; } gExpr++;
+    if (!strcmp(name, "integral") || !strcmp(name, "sum") || !strcmp(name, "prod")) {
+        double a = parseExpr(); skipSpaces(); if (*gExpr == ',') gExpr++; else gCalcError = true;
+        double b = parseExpr(); skipSpaces(); if (*gExpr == ',') gExpr++; else gCalcError = true;
+        const char *body = gExpr; double saved = gVar, result = 0;
+        if (!strcmp(name, "integral")) {
+            int steps = 2000; double h = (b - a) / steps, sum = 0;
+            for (int k = 0; k <= steps; k++) { gExpr = body; gVar = a + h * k; double v = parseExpr();
+                sum += v * (k == 0 || k == steps ? 1 : (k % 2 ? 4 : 2)); }
+            result = sum * h / 3;
+        } else {
+            result = !strcmp(name, "prod") ? 1 : 0;
+            for (long k = lround(a); k <= lround(b); k++) { gExpr = body; gVar = (double)k; double v = parseExpr();
+                if (!strcmp(name, "prod")) result *= v; else result += v; }
+        }
+        gVar = saved; skipSpaces(); if (*gExpr == ')') gExpr++; else gCalcError = true;
+        return result;
+    }
     double a = parseExpr(); skipSpaces(); if (*gExpr == ')') gExpr++; else gCalcError = true;
     if (!strcmp(name, "sin")) return sin(a); if (!strcmp(name, "cos")) return cos(a);
     if (!strcmp(name, "tan")) return tan(a); if (!strcmp(name, "asin")) return asin(a);
@@ -90,14 +108,85 @@ static double parsePower(void) { double v = parsePrimary(); skipSpaces(); if (*g
 static double parseTerm(void) { double v = parsePower(); for (;;) { skipSpaces(); if (*gExpr == '*') { gExpr++; v *= parsePower(); } else if (*gExpr == '/') { gExpr++; v /= parsePower(); } else if (*gExpr == '%') { gExpr++; v = fmod(v, parsePower()); } else return v; } }
 static double parseExpr(void) { double v = parseTerm(); for (;;) { skipSpaces(); if (*gExpr == '+') { gExpr++; v += parseTerm(); } else if (*gExpr == '-') { gExpr++; v -= parseTerm(); } else return v; } }
 
+
+/* ---------- LaTeX -> expressao da calculadora ----------
+   \frac{a}{b} \sqrt{x} \sqrt[n]{x} \pi \cdot \times \div \left( \right)
+   \sin \cos ... \int_{a}^{b} f(x) dx  \sum_{i=a}^{b} f(i)  \prod_{i=a}^{b} f(i) */
+static void latexConvert(const char *in, char *out, size_t cap);
+static const char *readGroup(const char *p, char *buf, size_t cap) {
+    size_t len = 0; buf[0] = 0;
+    while (*p == ' ') p++;
+    if (*p == '{') { p++; int depth = 1;
+        while (*p && depth) { if (*p == '{') depth++; else if (*p == '}' && --depth == 0) { p++; break; }
+            if (len + 1 < cap) buf[len++] = *p; p++; }
+    } else if (*p) buf[len++] = *p++;
+    buf[len] = 0; return p;
+}
+static void latexConvert(const char *in, char *out, size_t cap) {
+    size_t len = 0; out[0] = 0;
+    for (const char *p = in; *p && len + 32 < cap;) {
+        if (*p == '\\') {
+            p++; char name[24]; int n = 0;
+            while (isalpha((unsigned char)*p) && n < 23) name[n++] = *p++; name[n] = 0;
+            if (!strcmp(name, "frac") || !strcmp(name, "dfrac") || !strcmp(name, "tfrac")) {
+                char a[512], b[512], ca[512], cb[512];
+                p = readGroup(p, a, sizeof(a)); p = readGroup(p, b, sizeof(b));
+                latexConvert(a, ca, sizeof(ca)); latexConvert(b, cb, sizeof(cb));
+                len += (size_t)snprintf(out + len, cap - len, "((%s)/(%s))", ca, cb);
+            } else if (!strcmp(name, "sqrt")) {
+                char a[512], ca[512];
+                if (*p == '[') { char idx[128], ci[128]; size_t il = 0; p++;
+                    while (*p && *p != ']') { if (il + 1 < sizeof(idx)) idx[il++] = *p; p++; } idx[il] = 0; if (*p) p++;
+                    p = readGroup(p, a, sizeof(a)); latexConvert(a, ca, sizeof(ca)); latexConvert(idx, ci, sizeof(ci));
+                    len += (size_t)snprintf(out + len, cap - len, "((%s)^(1/(%s)))", ca, ci);
+                } else { p = readGroup(p, a, sizeof(a)); latexConvert(a, ca, sizeof(ca));
+                    len += (size_t)snprintf(out + len, cap - len, "sqrt(%s)", ca); }
+            } else if (!strcmp(name, "int") || !strcmp(name, "sum") || !strcmp(name, "prod")) {
+                char lo[256] = "0", hi[256] = "1", clo[256], chi[256];
+                for (int part = 0; part < 2; part++) {
+                    while (*p == ' ') p++;
+                    if (*p == '_' || *p == '^') { char which = *p++; char g[256];
+                        p = readGroup(p, g, sizeof(g));
+                        char *eq = strchr(g, '='); if (eq && which == '_') memmove(g, eq + 1, strlen(eq));
+                        strcpy(which == '_' ? lo : hi, g);
+                    }
+                }
+                char body[1024], cbody[1024]; size_t bl = 0;
+                while (*p && bl + 1 < sizeof(body)) body[bl++] = *p++; body[bl] = 0;
+                char rest[512] = "", crest[512] = "";
+                char *dx = strstr(body, "dx");
+                if (dx && !strcmp(name, "int")) { strcpy(rest, dx + 2); *dx = 0; latexConvert(rest, crest, sizeof(crest)); }
+                latexConvert(body, cbody, sizeof(cbody));
+                latexConvert(lo, clo, sizeof(clo)); latexConvert(hi, chi, sizeof(chi));
+                len += (size_t)snprintf(out + len, cap - len, "%s(%s,%s,%s)%s",
+                    !strcmp(name, "int") ? "integral" : name, clo, chi, cbody, crest);
+            } else if (!strcmp(name, "pi")) len += (size_t)snprintf(out + len, cap - len, "pi");
+            else if (!strcmp(name, "cdot") || !strcmp(name, "times")) out[len++] = '*', out[len] = 0;
+            else if (!strcmp(name, "div")) out[len++] = '/', out[len] = 0;
+            else if (!strcmp(name, "left") || !strcmp(name, "right")) { /* delimitador vem a seguir */ }
+            else if (!strcmp(name, "sin") || !strcmp(name, "cos") || !strcmp(name, "tan") ||
+                     !strcmp(name, "asin") || !strcmp(name, "acos") || !strcmp(name, "atan") ||
+                     !strcmp(name, "log") || !strcmp(name, "ln") || !strcmp(name, "exp") || !strcmp(name, "abs"))
+                len += (size_t)snprintf(out + len, cap - len, "%s", name);
+            else if (n) len += (size_t)snprintf(out + len, cap - len, "%s", name);
+            else if (*p) out[len++] = *p++, out[len] = 0;
+        } else if (*p == '{') out[len++] = '(', out[len] = 0, p++;
+        else if (*p == '}') out[len++] = ')', out[len] = 0, p++;
+        else if (*p == '$') p++;
+        else out[len++] = *p++, out[len] = 0;
+    }
+}
+
 /* ---------- Busca da sequencia pelo salto ---------- */
 #define MAX_SHOWN 10000
 static void onSearch(id self, SEL cmd, id sender) {
     (void)self; (void)cmd; (void)sender;
     const char *expr = utf8(gField);
-    gExpr = expr; gCalcError = false;
+    static char converted[4096];
+    latexConvert(expr, converted, sizeof(converted));
+    gExpr = converted; gCalcError = false; gVar = 0;
     double value = parseExpr(); skipSpaces(); if (*gExpr) gCalcError = true;
-    if (gCalcError || !isfinite(value)) { setStatus("Erro de sintaxe. Ex.: 7*7+1, sqrt(2500), 2^6-14"); return; }
+    if (gCalcError || !isfinite(value)) { setStatus("Erro de sintaxe. Ex.: 7*7+1, \\frac{100}{2}, \\sqrt{2500}, \\int_{0}^{10} x dx"); return; }
     long skip = lround(value);
     if (skip == 0) { setStatus("Salto nao pode ser 0."); return; }
     buildLetters();
@@ -126,9 +215,24 @@ static void onSearch(id self, SEL cmd, id sender) {
     setStatus(st);
 }
 
+
+/* Teclado cientifico: cada tecla insere seu texto no campo. */
+static void onKey(id self, SEL cmd, id sender) {
+    (void)self; (void)cmd;
+    id t = msg(sender, "title");
+    const char *key = ((const char *(*)(id, SEL))objc_msgSend)(t, sel("UTF8String"));
+    const char *cur = utf8(gField);
+    char buf[4096];
+    if (!strcmp(key, "C")) buf[0] = 0;
+    else if (!strcmp(key, "<-")) { snprintf(buf, sizeof(buf), "%s", cur); size_t l = strlen(buf); if (l) buf[l - 1] = 0; }
+    else snprintf(buf, sizeof(buf), "%s%s", cur, key);
+    vmsg1(gField, "setStringValue:", str(buf));
+}
+
 static id makeController(void) {
     Class c = objc_allocateClassPair(cls("NSObject"), "TorahController", 0);
     class_addMethod(c, sel("search:"), (IMP)onSearch, "v@:@");
+    class_addMethod(c, sel("key:"), (IMP)onKey, "v@:@");
     objc_registerClassPair(c);
     return allocInit("TorahController");
 }
@@ -145,24 +249,37 @@ int main(void) {
     id iconPath = ((id (*)(id, SEL, id, id))objc_msgSend)(msg((id)cls("NSBundle"), "mainBundle"), sel("pathForResource:ofType:"), str("AppIcon"), str("icns"));
     if (iconPath) { id icon = ((id (*)(id, SEL, id))objc_msgSend)(msg((id)cls("NSImage"), "alloc"), sel("initWithContentsOfFile:"), iconPath); if (icon) vmsg1(app, "setApplicationIconImage:", icon); }
     id controller = makeController();
-    id window = ((id (*)(id, SEL, Rect, long, long, bool))objc_msgSend)(msg((id)cls("NSWindow"), "alloc"), sel("initWithContentRect:styleMask:backing:defer:"), rect(100, 60, 860, 640), 1L | 2L | 4L | 8L, 2L, false);
+    id window = ((id (*)(id, SEL, Rect, long, long, bool))objc_msgSend)(msg((id)cls("NSWindow"), "alloc"), sel("initWithContentRect:styleMask:backing:defer:"), rect(100, 40, 860, 780), 1L | 2L | 4L | 8L, 2L, false);
     vmsg1(window, "setTitle:", str("תורה"));
     Size minSize = {560, 420}; ((void (*)(id, SEL, Size))objc_msgSend)(window, sel("setMinSize:"), minSize);
     id content = msg(window, "contentView");
-    label(content, "Salto (calculadora cientifica)", rect(24, 588, 500, 24), 15, true);
-    gField = viewWithFrame("NSTextField", rect(24, 552, 640, 30));
-    vmsg1(gField, "setPlaceholderString:", str("Ex.: 50, 7*7+1, sqrt(2500), 2^6-14"));
+    label(content, "Salto (calculadora cientifica, aceita LaTeX)", rect(24, 728, 600, 24), 15, true);
+    gField = viewWithFrame("NSTextField", rect(24, 692, 640, 30));
+    vmsg1(gField, "setPlaceholderString:", str("Ex.: 50, 7*7+1, \\frac{100}{2}, \\int_{0}^{10} x dx"));
     vmsg1(gField, "setTarget:", controller);
     ((void (*)(id, SEL, SEL))objc_msgSend)(gField, sel("setAction:"), sel("search:"));
     vmsg1(content, "addSubview:", gField);
     id button = ((id (*)(id, SEL, id, id, SEL))objc_msgSend)((id)cls("NSButton"), sel("buttonWithTitle:target:action:"), str("Buscar"), controller, sel("search:"));
-    ((void (*)(id, SEL, Rect))objc_msgSend)(button, sel("setFrame:"), rect(676, 552, 160, 30));
+    ((void (*)(id, SEL, Rect))objc_msgSend)(button, sel("setFrame:"), rect(676, 692, 160, 30));
     vmsg1(content, "addSubview:", button);
-    gStatus = label(content, "Digite o salto ou um calculo e aperte Buscar (ou Enter).", rect(24, 520, 812, 24), 13, false);
-    id scroll = viewWithFrame("NSScrollView", rect(24, 24, 812, 488));
+
+    static const char *keys[][8] = {
+        {"7","8","9","/","sin(","cos(","tan(","<-"},
+        {"4","5","6","*","asin(","acos(","atan(","C"},
+        {"1","2","3","-","sqrt(","log(","ln(","^"},
+        {"0",".","\\pi","e","+","(",")","!"},
+        {"\\frac{}{}","\\sqrt{}","\\int_{}^{}","\\sum_{i=}^{}","\\prod_{i=}^{}","x","i","dx"},
+    };
+    for (int r = 0; r < 5; r++) for (int col = 0; col < 8; col++) {
+        id kb = ((id (*)(id, SEL, id, id, SEL))objc_msgSend)((id)cls("NSButton"), sel("buttonWithTitle:target:action:"), str(keys[r][col]), controller, sel("key:"));
+        ((void (*)(id, SEL, Rect))objc_msgSend)(kb, sel("setFrame:"), rect(24 + col * 103, 644 - r * 36, 97, 30));
+        vmsg1(content, "addSubview:", kb);
+    }
+    gStatus = label(content, "Digite o salto ou um calculo e aperte Buscar (ou Enter).", rect(24, 452, 812, 24), 13, false);
+    id scroll = viewWithFrame("NSScrollView", rect(24, 24, 812, 420));
     vmsgl(scroll, "setAutoresizingMask:", 2L | 16L);
     vmsgb(scroll, "setHasVerticalScroller:", true); vmsgb(scroll, "setHasHorizontalScroller:", false);
-    gTextView = viewWithFrame("NSTextView", rect(0, 0, 812, 488));
+    gTextView = viewWithFrame("NSTextView", rect(0, 0, 812, 420));
     vmsgb(gTextView, "setEditable:", false); vmsgb(gTextView, "setSelectable:", true); vmsgb(gTextView, "setRichText:", false);
     vmsgl(gTextView, "setAutoresizingMask:", 2L);
     Size inset = {20, 20}; ((void (*)(id, SEL, Size))objc_msgSend)(gTextView, sel("setTextContainerInset:"), inset);
