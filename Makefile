@@ -1,7 +1,7 @@
 APP := build/CodigoDaBiblia.app
 BIN := $(APP)/Contents/MacOS/CodigoDaBiblia
 CC := clang
-CFLAGS := -std=c11 -Wall -Wextra -O2
+CFLAGS := -std=c11 -Wall -Wextra -O2 -pthread
 LDFLAGS := -framework Cocoa -lobjc
 
 all: $(BIN)

@@ -12,6 +12,10 @@
 #include <string.h>
 #include <ctype.h>
 #include <math.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <time.h>
+#include <unistd.h>
 #include "torah_embedded.h"
 #include "dictionary.h"
 
@@ -283,6 +287,74 @@ static void onSearch(id self, SEL cmd, id sender) {
 }
 
 
+/* ---------- Varredura paralela de saltos (multithread) ----------
+   Cada thread pega o proximo salto da fila atomica e faz o pipeline
+   inteiro: extrai a sequencia, segmenta no dicionario, mede a cobertura. */
+#define SCAN_MIN 2
+#define SCAN_MAX 3000
+static atomic_int gNextSkip;
+static double gCoverage[SCAN_MAX + 1];
+static size_t gSeqLen[SCAN_MAX + 1];
+static size_t coverageOf(const uint32_t *seq, size_t n) {
+    int *score = malloc((n + 1) * sizeof(int)); score[n] = 0;
+    for (size_t i = n; i-- > 0;) {
+        score[i] = score[i + 1];
+        for (size_t len = 2; len <= 12 && i + len <= n; len++)
+            if (dictLookup(seq, i, len) >= 0 && (int)len + score[i + len] > score[i])
+                score[i] = (int)len + score[i + len];
+    }
+    size_t covered = (size_t)score[0]; free(score); return covered;
+}
+static void *scanWorker(void *arg) {
+    (void)arg;
+    for (;;) {
+        int skip = atomic_fetch_add(&gNextSkip, 1);
+        if (skip > SCAN_MAX) return NULL;
+        size_t total = (gNLetters + (size_t)skip - 1) / (size_t)skip;
+        uint32_t *seq = malloc(total * sizeof(uint32_t));
+        for (size_t i = 0; i < total; i++) seq[i] = gLetters[i * (size_t)skip];
+        gSeqLen[skip] = total;
+        gCoverage[skip] = total ? (double)coverageOf(seq, total) * 100.0 / (double)total : 0;
+        free(seq);
+    }
+}
+static int cmpSkip(const void *a, const void *b) {
+    double d = gCoverage[*(const int *)b] - gCoverage[*(const int *)a];
+    return d > 0 ? 1 : d < 0 ? -1 : 0;
+}
+static void onScan(id self, SEL cmd, id sender) {
+    (void)self; (void)cmd; (void)sender;
+    buildLetters();
+    long cores = sysconf(_SC_NPROCESSORS_ONLN);
+    int threads = cores > 1 ? (int)cores : 4;
+    if (threads > 32) threads = 32;
+    atomic_store(&gNextSkip, SCAN_MIN);
+    struct timespec t0, t1; clock_gettime(CLOCK_MONOTONIC, &t0);
+    pthread_t *pool = malloc((size_t)threads * sizeof(pthread_t));
+    for (int i = 0; i < threads; i++) pthread_create(&pool[i], NULL, scanWorker, NULL);
+    for (int i = 0; i < threads; i++) pthread_join(pool[i], NULL);
+    free(pool);
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    double secs = (t1.tv_sec - t0.tv_sec) + (t1.tv_nsec - t0.tv_nsec) / 1e9;
+    int order[SCAN_MAX + 1], count = 0;
+    for (int skip = SCAN_MIN; skip <= SCAN_MAX; skip++) order[count++] = skip;
+    qsort(order, (size_t)count, sizeof(int), cmpSkip);
+    char *out = malloc(8192); size_t len = 0;
+    len += (size_t)snprintf(out + len, 8192 - len,
+        "Saltos %d a %d varridos em paralelo (%d threads, %.2f s).\n"
+        "Maior cobertura do dicionario (digite o salto e Buscar para ver as palavras):\n\n",
+        SCAN_MIN, SCAN_MAX, threads, secs);
+    for (int i = 0; i < 30 && i < count; i++) {
+        int skip = order[i];
+        len += (size_t)snprintf(out + len, 8192 - len, "salto %d: %zu letras, cobertura %.1f%%\n",
+                                skip, gSeqLen[skip], gCoverage[skip]);
+    }
+    vmsg1(gTextView, "setString:", str(out)); free(out);
+    char st[256];
+    snprintf(st, sizeof(st), "Varredura pronta: %d saltos, %d threads, %.2f s.", count, threads, secs);
+    setStatus(st);
+}
+
 /* Teclado cientifico: cada tecla insere seu texto no campo. */
 static void onKey(id self, SEL cmd, id sender) {
     (void)self; (void)cmd;
@@ -300,6 +372,7 @@ static id makeController(void) {
     Class c = objc_allocateClassPair(cls("NSObject"), "TorahController", 0);
     class_addMethod(c, sel("search:"), (IMP)onSearch, "v@:@");
     class_addMethod(c, sel("key:"), (IMP)onKey, "v@:@");
+    class_addMethod(c, sel("scan:"), (IMP)onScan, "v@:@");
     objc_registerClassPair(c);
     return allocInit("TorahController");
 }
@@ -327,8 +400,11 @@ int main(void) {
     ((void (*)(id, SEL, SEL))objc_msgSend)(gField, sel("setAction:"), sel("search:"));
     vmsg1(content, "addSubview:", gField);
     id button = ((id (*)(id, SEL, id, id, SEL))objc_msgSend)((id)cls("NSButton"), sel("buttonWithTitle:target:action:"), str("Buscar"), controller, sel("search:"));
-    ((void (*)(id, SEL, Rect))objc_msgSend)(button, sel("setFrame:"), rect(676, 692, 160, 30));
+    ((void (*)(id, SEL, Rect))objc_msgSend)(button, sel("setFrame:"), rect(676, 692, 78, 30));
     vmsg1(content, "addSubview:", button);
+    id scanButton = ((id (*)(id, SEL, id, id, SEL))objc_msgSend)((id)cls("NSButton"), sel("buttonWithTitle:target:action:"), str("Varrer"), controller, sel("scan:"));
+    ((void (*)(id, SEL, Rect))objc_msgSend)(scanButton, sel("setFrame:"), rect(758, 692, 78, 30));
+    vmsg1(content, "addSubview:", scanButton);
 
     static const char *keys[][8] = {
         {"7","8","9","/","sin(","cos(","tan(","<-"},
