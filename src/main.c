@@ -19,6 +19,7 @@
 #include <unistd.h>
 #include "torah_embedded.h"
 #include "dictionary.h"
+#include "constants_digits.h"
 
 typedef struct { double x, y; } Point;
 typedef struct { double w, h; } Size;
@@ -306,8 +307,16 @@ static void onSearch(id self, SEL cmd, id sender) {
         buildLetters();
         size_t capSeq = 1024, shown = 0;
         uint32_t *seq = malloc(capSeq * sizeof(uint32_t));
+        static const struct { const char *name; const char *digits; } seedConsts[] = {
+            {"pi", DIGITS_PI}, {"e (Euler)", DIGITS_E}, {"phi", DIGITS_PHI},
+            {"sqrt2", DIGITS_SQRT2}, {"ln2", DIGITS_LN2}, {"gamma", DIGITS_GAMMA},
+            {"Catalan", DIGITS_CATALAN}, {"zeta3", DIGITS_ZETA3},
+        };
+        const char *seedText = expr;
+        for (size_t k = 0; k < sizeof(seedConsts) / sizeof(seedConsts[0]); k++)
+            if (!strcmp(expr, seedConsts[k].name)) seedText = seedConsts[k].digits;
         long long pos = 0;
-        for (const char *c = expr; *c && shown < MAX_SHOWN; c++) {
+        for (const char *c = seedText; *c && shown < 60000; c++) {
             if (*c < '0' || *c > '9') continue;
             pos += (*c == '0' ? 10 : *c - '0');
             if (pos >= (long long)gNLetters) break;
@@ -481,10 +490,10 @@ static void onKey(id self, SEL cmd, id sender) {
     for (size_t k = 0; k < sizeof(constants) / sizeof(constants[0]); k++) {
         if (!strcmp(key, constants[k][0])) {
             char buf2[4096];
-            snprintf(buf2, sizeof(buf2), "%s%s", cur, seedOn ? constants[k][1] : constants[k][2]);
+            snprintf(buf2, sizeof(buf2), "%s", seedOn ? constants[k][0] : constants[k][2]);
             vmsg1(gField, "setStringValue:", str(buf2));
             if (gExample) vmsg1(gExample, "setStringValue:", str(seedOn
-                ? "Seed: digitos da constante inseridos, cada digito e um salto."
+                ? "Seed: constante infinita, digitos ate o fim da Tora."
                 : "Constante inserida na calculadora; com Seed ligado, entram os digitos."));
             return;
         }
