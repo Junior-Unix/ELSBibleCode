@@ -13,6 +13,7 @@
 #include <ctype.h>
 #include <math.h>
 #include "torah_embedded.h"
+#include "dictionary.h"
 
 typedef struct { double x, y; } Point;
 typedef struct { double w, h; } Size;
@@ -177,6 +178,65 @@ static void latexConvert(const char *in, char *out, size_t cap) {
     }
 }
 
+
+/* ---------- Dicionario: segmenta a sequencia em palavras conhecidas ----------
+   Programacao dinamica maximizando letras cobertas; consulta ao dicionario
+   ordenado por busca binaria (aqui ela e a ferramenta certa). */
+static uint32_t normalizeFinal(uint32_t cp) {
+    switch (cp) { case 0x05DA: return 0x05DB; case 0x05DD: return 0x05DE;
+        case 0x05DF: return 0x05E0; case 0x05E3: return 0x05E4; case 0x05E5: return 0x05E6;
+        default: return cp; }
+}
+static int dictLookup(const uint32_t *seq, size_t start, size_t len) {
+    char key[32]; size_t kl = 0;
+    for (size_t i = 0; i < len; i++) { uint32_t cp = normalizeFinal(seq[start + i]);
+        key[kl++] = (char)(0xC0 | (cp >> 6)); key[kl++] = (char)(0x80 | (cp & 0x3F)); }
+    key[kl] = 0;
+    int lo = 0, hi = NDICT - 1;
+    while (lo <= hi) { int mid = (lo + hi) / 2; int cmp = strcmp(key, DICT_WORD[mid]);
+        if (!cmp) return mid; if (cmp < 0) hi = mid - 1; else lo = mid + 1; }
+    return -1;
+}
+static char *appendText(char *buf, size_t *len, size_t *cap, const char *text) {
+    size_t add = strlen(text);
+    if (*len + add + 1 > *cap) { while (*len + add + 1 > *cap) *cap *= 2; buf = realloc(buf, *cap); }
+    memcpy(buf + *len, text, add + 1); *len += add; return buf;
+}
+static char *segmentWords(const uint32_t *seq, size_t n, size_t *coveredOut) {
+    int *score = malloc((n + 1) * sizeof(int));
+    short *choiceLen = malloc((n + 1) * sizeof(short));
+    int *choiceEntry = malloc((n + 1) * sizeof(int));
+    score[n] = 0; choiceLen[n] = 0; choiceEntry[n] = -1;
+    for (size_t i = n; i-- > 0;) {
+        score[i] = score[i + 1]; choiceLen[i] = 1; choiceEntry[i] = -1;
+        for (size_t len = 2; len <= 12 && i + len <= n; len++) {
+            int entry = dictLookup(seq, i, len);
+            if (entry < 0) continue;
+            int cand = (int)len * 10 - 1 + score[i + len];
+            if (cand > score[i]) { score[i] = cand; choiceLen[i] = (short)len; choiceEntry[i] = entry; }
+        }
+    }
+    size_t cap = 16384, len = 0, covered = 0, words = 0;
+    char *out = malloc(cap); out[0] = 0;
+    out = appendText(out, &len, &cap, "\n\nPalavras (dicionario Strong, ingles):\n");
+    for (size_t i = 0; i < n;) {
+        if (choiceEntry[i] < 0) { i++; continue; }
+        size_t wl = (size_t)choiceLen[i]; covered += wl; words++;
+        char word[64]; size_t kl = 0;
+        for (size_t k = 0; k < wl; k++) { uint32_t cp = seq[i + k];
+            word[kl++] = (char)(0xC0 | (cp >> 6)); word[kl++] = (char)(0x80 | (cp & 0x3F)); }
+        word[kl] = 0;
+        if (words <= 200) { char line[512];
+            snprintf(line, sizeof(line), "%s (%s) - %s\n", word, DICT_TRANS[choiceEntry[i]], DICT_MEAN[choiceEntry[i]]);
+            out = appendText(out, &len, &cap, line); }
+        i += wl;
+    }
+    if (words >= 200) out = appendText(out, &len, &cap, "... (primeiras 200 palavras)\n");
+    free(score); free(choiceLen); free(choiceEntry);
+    *coveredOut = covered;
+    return out;
+}
+
 /* ---------- Busca da sequencia pelo salto ---------- */
 #define MAX_SHOWN 10000
 static void onSearch(id self, SEL cmd, id sender) {
@@ -195,25 +255,30 @@ static void onSearch(id self, SEL cmd, id sender) {
     long step = skip > 0 ? skip : -skip;
     size_t total = (gNLetters + (size_t)step - 1) / (size_t)step;
     size_t shown = total < MAX_SHOWN ? total : MAX_SHOWN;
+    uint32_t *seq = malloc((shown ? shown : 1) * sizeof(uint32_t));
     char *out = malloc(shown * 2 + shown / 30 + 256); size_t len = 0;
     for (size_t i = 0; i < shown; i++) {
         /* 30 letras por linha, como a capacidade da linha no rolo da Tora. */
         if (i && i % 30 == 0) out[len++] = '\n';
         size_t pos = skip > 0 ? i * (size_t)step : gNLetters - 1 - i * (size_t)step;
-        uint32_t cp = gLetters[pos];
+        uint32_t cp = gLetters[pos]; seq[i] = cp;
         out[len++] = (char)(0xC0 | (cp >> 6));
         out[len++] = (char)(0x80 | (cp & 0x3F));
     }
     out[len] = 0;
+    size_t covered = 0;
+    char *words = segmentWords(seq, shown, &covered);
+    size_t cap = len + strlen(words) + 1;
+    out = realloc(out, cap); strcat(out, words); free(words); free(seq);
     vmsg1(gTextView, "setString:", str(out));
     free(out);
     Range top = {0, 0};
     ((void (*)(id, SEL, Range))objc_msgSend)(gTextView, sel("scrollRangeToVisible:"), top);
     char st[256];
     if (shown < total)
-        snprintf(st, sizeof(st), "%s = %ld (salto %+ld): %zu letras, mostrando as primeiras %zu.", expr, skip, skip, total, shown);
+        snprintf(st, sizeof(st), "%s = %ld (salto %+ld): %zu letras, mostrando %zu; dicionario cobre %zu%%.", expr, skip, skip, total, shown, shown ? covered * 100 / shown : 0);
     else
-        snprintf(st, sizeof(st), "%s = %ld (salto %+ld): %zu letras.", expr, skip, skip, total);
+        snprintf(st, sizeof(st), "%s = %ld (salto %+ld): %zu letras; dicionario cobre %zu%%.", expr, skip, skip, total, shown ? covered * 100 / shown : 0);
     setStatus(st);
 }
 
