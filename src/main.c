@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 /* Codigo da Biblia - macOS, em C puro.
    Uma janela, um campo: calculadora cientifica cujo resultado e o salto.
    A Tora nao e renderizada; e consultada letra a letra (streaming sobre o
@@ -36,7 +37,7 @@ static id viewWithFrame(const char *n, Rect f) { return ((id (*)(id, SEL, Rect))
 static Rect rect(double x, double y, double w, double h) { Rect r = {{x, y}, {w, h}}; return r; }
 static const char *utf8(id o) { id s = msg(o, "stringValue"); return s ? ((const char *(*)(id, SEL))objc_msgSend)(s, sel("UTF8String")) : ""; }
 
-static id gField, gTextView, gStatus;
+static id gField, gTextView, gStatus, gExample;
 static void setStatus(const char *s) { if (gStatus) vmsg1(gStatus, "setStringValue:", str(s)); }
 
 /* ---------- Tora embutida: so letras, consultadas sem renderizar ---------- */
@@ -222,7 +223,7 @@ static char *segmentWords(const uint32_t *seq, size_t n, size_t *coveredOut) {
     }
     size_t cap = 16384, len = 0, covered = 0, words = 0;
     char *out = malloc(cap); out[0] = 0;
-    out = appendText(out, &len, &cap, "\n\nPalavras (dicionario Strong, ingles):\n");
+    out = appendText(out, &len, &cap, "\n\nPalavras capturadas:\n\n");
     for (size_t i = 0; i < n;) {
         if (choiceEntry[i] < 0) { i++; continue; }
         size_t wl = (size_t)choiceLen[i]; covered += wl; words++;
@@ -231,7 +232,10 @@ static char *segmentWords(const uint32_t *seq, size_t n, size_t *coveredOut) {
             word[kl++] = (char)(0xC0 | (cp >> 6)); word[kl++] = (char)(0x80 | (cp & 0x3F)); }
         word[kl] = 0;
         if (words <= 200) { char line[512];
-            snprintf(line, sizeof(line), "%s (%s) - %s\n", word, DICT_TRANS[choiceEntry[i]], DICT_MEAN[choiceEntry[i]]);
+            if (DICT_PT[choiceEntry[i]][0])
+                snprintf(line, sizeof(line), "%s = %s, %s\n\n", word, DICT_MEAN[choiceEntry[i]], DICT_PT[choiceEntry[i]]);
+            else
+                snprintf(line, sizeof(line), "%s = %s\n\n", word, DICT_MEAN[choiceEntry[i]]);
             out = appendText(out, &len, &cap, line); }
         i += wl;
     }
@@ -239,6 +243,55 @@ static char *segmentWords(const uint32_t *seq, size_t n, size_t *coveredOut) {
     free(score); free(choiceLen); free(choiceEntry);
     *coveredOut = covered;
     return out;
+}
+
+/* Frase final bicolor: palavra traduzida em preto, trecho sem traducao
+   com fundo amarelo. */
+extern const void *NSFontAttributeName;
+extern const void *NSForegroundColorAttributeName;
+extern const void *NSBackgroundColorAttributeName;
+static void appendAttr(id attr, const char *text, bool yellow) {
+    id dict = allocInit("NSMutableDictionary");
+    id font = ((id (*)(id, SEL, double))objc_msgSend)((id)cls("NSFont"), sel("systemFontOfSize:"), 22.0);
+    ((void (*)(id, SEL, id, id))objc_msgSend)(dict, sel("setObject:forKey:"), font, (id)NSFontAttributeName);
+    id black = msg((id)cls("NSColor"), "blackColor");
+    ((void (*)(id, SEL, id, id))objc_msgSend)(dict, sel("setObject:forKey:"), black, (id)NSForegroundColorAttributeName);
+    if (yellow) {
+        id y = msg((id)cls("NSColor"), "yellowColor");
+        ((void (*)(id, SEL, id, id))objc_msgSend)(dict, sel("setObject:forKey:"), y, (id)NSBackgroundColorAttributeName);
+    }
+    id piece = ((id (*)(id, SEL, id, id))objc_msgSend)(msg((id)cls("NSAttributedString"), "alloc"),
+                 sel("initWithString:attributes:"), str(text), dict);
+    vmsg1(attr, "appendAttributedString:", piece);
+}
+static id phraseAttributed(const uint32_t *seq, size_t n) {
+    int *score = malloc((n + 1) * sizeof(int));
+    short *choiceLen = malloc((n + 1) * sizeof(short));
+    int *choiceEntry = malloc((n + 1) * sizeof(int));
+    score[n] = 0; choiceLen[n] = 0; choiceEntry[n] = -1;
+    for (size_t i = n; i-- > 0;) {
+        score[i] = score[i + 1]; choiceLen[i] = 1; choiceEntry[i] = -1;
+        for (size_t len = 2; len <= 12 && i + len <= n; len++) {
+            int entry = dictLookup(seq, i, len);
+            if (entry < 0) continue;
+            int cand = (int)len * 10 - 1 + score[i + len];
+            if (cand > score[i]) { score[i] = cand; choiceLen[i] = (short)len; choiceEntry[i] = entry; }
+        }
+    }
+    id attr = allocInit("NSMutableAttributedString");
+    appendAttr(attr, "\n\nFrase formada (preto = traduzida, amarelo = sem traducao):\n\n", false);
+    for (size_t i = 0; i < n;) {
+        size_t wl = choiceEntry[i] >= 0 ? (size_t)choiceLen[i] : 1;
+        char word[64]; size_t kl = 0;
+        for (size_t k = 0; k < wl; k++) { uint32_t cp = seq[i + k];
+            word[kl++] = (char)(0xC0 | (cp >> 6)); word[kl++] = (char)(0x80 | (cp & 0x3F)); }
+        word[kl] = 0;
+        appendAttr(attr, word, choiceEntry[i] < 0);
+        appendAttr(attr, " ", false);
+        i += wl;
+    }
+    free(score); free(choiceLen); free(choiceEntry);
+    return attr;
 }
 
 /* ---------- Busca da sequencia pelo salto ---------- */
@@ -273,9 +326,12 @@ static void onSearch(id self, SEL cmd, id sender) {
     size_t covered = 0;
     char *words = segmentWords(seq, shown, &covered);
     size_t cap = len + strlen(words) + 1;
-    out = realloc(out, cap); strcat(out, words); free(words); free(seq);
-    vmsg1(gTextView, "setString:", str(out));
-    free(out);
+    out = realloc(out, cap); strcat(out, words); free(words);
+    id attr = allocInit("NSMutableAttributedString");
+    appendAttr(attr, out, false); free(out);
+    vmsg1(attr, "appendAttributedString:", phraseAttributed(seq, shown));
+    free(seq);
+    vmsg1(msg(gTextView, "textStorage"), "setAttributedString:", attr);
     Range top = {0, 0};
     ((void (*)(id, SEL, Range))objc_msgSend)(gTextView, sel("scrollRangeToVisible:"), top);
     char st[256];
@@ -366,6 +422,36 @@ static void onKey(id self, SEL cmd, id sender) {
     else if (!strcmp(key, "<-")) { snprintf(buf, sizeof(buf), "%s", cur); size_t l = strlen(buf); if (l) buf[l - 1] = 0; }
     else snprintf(buf, sizeof(buf), "%s%s", cur, key);
     vmsg1(gField, "setStringValue:", str(buf));
+
+    static const char *examples[][2] = {
+        {"\\frac{}{}", "Exemplo: \\frac{100}{2}  (100 dividido por 2)"},
+        {"\\sqrt{}", "Exemplo: \\sqrt{2500}  (raiz quadrada de 2500)"},
+        {"\\int_{}^{}", "Exemplo: \\int_{0}^{10} x dx  (integral de x, de 0 a 10)"},
+        {"\\sum_{i=}^{}", "Exemplo: \\sum_{i=1}^{10} i  (soma de 1 ate 10)"},
+        {"\\prod_{i=}^{}", "Exemplo: \\prod_{i=1}^{5} i  (produto de 1 ate 5)"},
+        {"sin(", "Exemplo: sin(\\pi/2)  (seno, angulo em radianos)"},
+        {"cos(", "Exemplo: cos(0)  (cosseno, angulo em radianos)"},
+        {"tan(", "Exemplo: tan(\\pi/4)  (tangente, angulo em radianos)"},
+        {"asin(", "Exemplo: asin(1)  (arco seno)"},
+        {"acos(", "Exemplo: acos(0)  (arco cosseno)"},
+        {"atan(", "Exemplo: atan(1)  (arco tangente)"},
+        {"sqrt(", "Exemplo: sqrt(2500)  (raiz quadrada)"},
+        {"log(", "Exemplo: log(1000)  (logaritmo base 10)"},
+        {"ln(", "Exemplo: ln(e)  (logaritmo natural)"},
+        {"^", "Exemplo: 2^6  (2 elevado a 6)"},
+        {"!", "Exemplo: 5!  (fatorial de 5)"},
+        {"\\pi", "Exemplo: \\pi  (3,14159...)"},
+        {"e", "Exemplo: e  (2,71828...)"},
+        {"x", "x e a variavel da integral: \\int_{0}^{10} x dx"},
+        {"i", "i e a variavel do somatorio/produtorio: \\sum_{i=1}^{10} i"},
+        {"dx", "dx fecha a integral: \\int_{0}^{10} x dx"},
+    };
+    if (gExample) {
+        const char *found = "";
+        for (size_t k = 0; k < sizeof(examples) / sizeof(examples[0]); k++)
+            if (!strcmp(key, examples[k][0])) { found = examples[k][1]; break; }
+        vmsg1(gExample, "setStringValue:", str(found));
+    }
 }
 
 static id makeController(void) {
@@ -405,6 +491,7 @@ int main(void) {
     id scanButton = ((id (*)(id, SEL, id, id, SEL))objc_msgSend)((id)cls("NSButton"), sel("buttonWithTitle:target:action:"), str("Varrer"), controller, sel("scan:"));
     ((void (*)(id, SEL, Rect))objc_msgSend)(scanButton, sel("setFrame:"), rect(758, 692, 78, 30));
     vmsg1(content, "addSubview:", scanButton);
+    gExample = label(content, "", rect(24, 664, 812, 22), 13, false);
 
     static const char *keys[][8] = {
         {"7","8","9","/","sin(","cos(","tan(","<-"},
@@ -415,11 +502,11 @@ int main(void) {
     };
     for (int r = 0; r < 5; r++) for (int col = 0; col < 8; col++) {
         id kb = ((id (*)(id, SEL, id, id, SEL))objc_msgSend)((id)cls("NSButton"), sel("buttonWithTitle:target:action:"), str(keys[r][col]), controller, sel("key:"));
-        ((void (*)(id, SEL, Rect))objc_msgSend)(kb, sel("setFrame:"), rect(24 + col * 103, 644 - r * 36, 97, 30));
+        ((void (*)(id, SEL, Rect))objc_msgSend)(kb, sel("setFrame:"), rect(24 + col * 103, 620 - r * 36, 97, 30));
         vmsg1(content, "addSubview:", kb);
     }
-    gStatus = label(content, "Digite o salto ou um calculo e aperte Buscar (ou Enter).", rect(24, 452, 812, 24), 13, false);
-    id scroll = viewWithFrame("NSScrollView", rect(24, 24, 812, 420));
+    gStatus = label(content, "Digite o salto ou um calculo e aperte Buscar (ou Enter).", rect(24, 428, 812, 24), 13, false);
+    id scroll = viewWithFrame("NSScrollView", rect(24, 24, 812, 396));
     vmsgl(scroll, "setAutoresizingMask:", 2L | 16L);
     vmsgb(scroll, "setHasVerticalScroller:", true); vmsgb(scroll, "setHasHorizontalScroller:", false);
     gTextView = viewWithFrame("NSTextView", rect(0, 0, 812, 420));
