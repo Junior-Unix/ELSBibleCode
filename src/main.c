@@ -200,7 +200,7 @@ static void onSelectionChanged(id self, SEL cmd, id note) {
     char status[512]; snprintf(status, sizeof(status), "%s -> %s", word, trans); setStatus(status);
 }
 static char *appendf(char *buf, size_t *len, size_t *cap, const char *fmt, ...) {
-    char tmp[512]; va_list ap; va_start(ap, fmt); vsnprintf(tmp, sizeof(tmp), fmt, ap); va_end(ap);
+    char tmp[4096]; va_list ap; va_start(ap, fmt); vsnprintf(tmp, sizeof(tmp), fmt, ap); va_end(ap);
     size_t add = strlen(tmp);
     if (*len + add + 1 > *cap) { while (*len + add + 1 > *cap) *cap *= 2; buf = realloc(buf, *cap); }
     memcpy(buf + *len, tmp, add + 1); *len += add; return buf;
@@ -222,7 +222,7 @@ static void elsWordStrings(const uint32_t *query, size_t qlen, const char *term,
     trans[0] = 0; size_t tl = 0;
     for (size_t i = 0; i < qlen; i++) {
         const char *part = (query[i] >= 0x05D0 && query[i] <= 0x05EA) ? letters[query[i] - 0x05D0] : "";
-        tl += (size_t)snprintf(trans + tl, transCap - tl, "%s", part);
+        if (tl + 3 < transCap) tl += (size_t)snprintf(trans + tl, transCap - tl, "%s", part);
     }
 }
 
@@ -263,7 +263,7 @@ static void onEls(id self, SEL cmd, id sender) {
     enum { MAX_WORDS = 20 };
     static uint32_t queries[MAX_WORDS][100];
     static size_t qlens[MAX_WORDS];
-    static char hebrewWords[MAX_WORDS][512];
+    static char hebrewWords[MAX_WORDS][512]; char transWords[MAX_WORDS][512];
     int nWords = 0;
     const char *p = term;
     while (*p && nWords < MAX_WORDS) {
@@ -271,16 +271,16 @@ static void onEls(id self, SEL cmd, id sender) {
         if (!*p) break;
         size_t qlen = 0;
         while (*p && *p != ' ') { uint32_t cp = decodeUtf8(&p); if (isHebrewLetter(cp) && qlen < 100) queries[nWords][qlen++] = normalizeHebrew(cp); }
-        if (qlen) { qlens[nWords] = qlen; char trans[256]; elsWordStrings(queries[nWords], qlen, "", hebrewWords[nWords], 512, trans, sizeof(trans)); nWords++; }
+        if (qlen) { qlens[nWords] = qlen; elsWordStrings(queries[nWords], qlen, "", hebrewWords[nWords], 512, transWords[nWords], 512); nWords++; }
     }
     long chosenLength = strtol(utf8(gElsLength), NULL, 10);
     if (chosenLength < 0 || chosenLength > 100) { setStatus("ELS: comprimento deve ser 1-100."); return; }
-    if (!nWords) { setStatus("ELS: digite palavra/frase em hebraico (1-100 letras por palavra)."); return; }
+    if (!nWords) { if (chosenLength <= 0) { setStatus("ELS: digite uma palavra ou defina Letras (1-100) para gerar a frase."); return; } buildLetters(); nWords = 1; qlens[0] = 1; queries[0][0] = gLetters[0]; elsWordStrings(queries[0], 1, "", hebrewWords[0], 512, transWords[0], 512); }
     for (int w = 0; w < nWords; w++) {
         if (chosenLength > 0) {
-            if (qlens[w] < (size_t)chosenLength) { setStatus("ELS: palavra menor que o comprimento escolhido (1-100)."); return; }
-            qlens[w] = (size_t)chosenLength;
-            char trans[256]; elsWordStrings(queries[w], qlens[w], "", hebrewWords[w], 512, trans, sizeof(trans));
+            if (qlens[w] > (size_t)chosenLength) qlens[w] = (size_t)chosenLength;
+            if (qlens[w] > (size_t)chosenLength) qlens[w] = (size_t)chosenLength;
+            elsWordStrings(queries[w], qlens[w], "", hebrewWords[w], 512, transWords[w], 512);
         }
         if (qlens[w] < 1 || qlens[w] > 100) { setStatus("ELS: palavra deve ter 1-100 letras."); return; }
     }
@@ -302,7 +302,7 @@ static void onEls(id self, SEL cmd, id sender) {
             for (int i = 0; i < 50; i++) { state = state * 6364136223846793005ULL + 1442695040888963407ULL; long skip = 2 + (long)((state >> 33) % 999); bool dup = false; for (int j = 0; j < nIntervals; j++) if (intervals[j] == skip) dup = true; if (!dup) intervals[nIntervals++] = skip; }
         }
     }
-    if (!nIntervals && skipIn > 0) intervals[nIntervals++] = skipIn;
+    if (skipIn > 0) { intervals[0] = skipIn; nIntervals = 1; }
     if (!nIntervals) for (long skip = 2; skip <= 200; skip++) intervals[nIntervals++] = skip;
     char intervalDesc[2048] = ""; size_t idLen = 0;
     for (int i = 0; i < nIntervals && idLen < 1900; i++) idLen += (size_t)snprintf(intervalDesc + idLen, sizeof(intervalDesc) - idLen, "%s%ld", i ? ", " : "", intervals[i]);
@@ -325,13 +325,13 @@ static void onEls(id self, SEL cmd, id sender) {
         }
         foundCounts[w] = found;
     }
-    size_t cap = 16384, len = 0; char *out = malloc(cap); out[0] = 0;
+    if (chosenLength > 0) for (int w = 0; w < nWords; w++) if (qlens[w] < (size_t)chosenLength && foundCounts[w]) { long shown = foundCounts[w] < 100 ? foundCounts[w] : 100; for (long i = 0; i < shown; i++) { long pos = (long)hits[w][i].pos, step = hits[w][i].step, end = pos + step * (chosenLength - 1); if (end < 0 || end >= (long)gNLetters) continue; for (long k = 0; k < chosenLength; k++) queries[w][k] = gLetters[pos + step * k]; qlens[w] = (size_t)chosenLength; elsWordStrings(queries[w], qlens[w], "", hebrewWords[w], 512, transWords[w], 512); hits[w][0] = hits[w][i]; break; } } size_t cap = 16384, len = 0; char *out = malloc(cap); out[0] = 0;
     out = appendf(out, &len, &cap, "Resultados ELS\nLetras da Tora (sem nikud, finais normalizadas): %zu\nComprimento por palavra: %s%ld letra(s) (1-100)\nSeed/formula: %s\nIntervalos (%d): %s\nSomente letras hebraicas, sem interlinear. Ate 100 palavras por termo.\n\n", gNLetters, chosenLength ? "" : "palavra inteira, ate ", chosenLength ? chosenLength : 100L, *seedText ? seedText : "(vazio)", nIntervals, intervalDesc);
     /* Frase construida: palavras encontradas, na ordem digitada. */
     out = appendf(out, &len, &cap, "Frase construida:\n");
     for (int w = 0; w < nWords; w++)
         out = appendf(out, &len, &cap, "%s%s%s", w ? " " : "", hebrewWords[w], foundCounts[w] ? "" : " [nao encontrada]");
-    out = appendf(out, &len, &cap, "\n\nOrigem de cada palavra da frase (primeira ocorrencia):\n");
+    out = appendf(out, &len, &cap, "\n\nTransliteracao:%c", 10); for (int w = 0; w < nWords; w++) out = appendf(out, &len, &cap, "%s%s%s", w ? " " : "", transWords[w], foundCounts[w] ? "" : " [nao encontrada]"); out = appendf(out, &len, &cap, "%c%cOrigem de cada palavra da frase (primeira ocorrencia):%c", 10, 10, 10); //\n");
     for (int w = 0; w < nWords; w++) {
         if (foundCounts[w]) out = appendf(out, &len, &cap, "%s - %s %s, letra %zu, salto %+ld (%ld ocorrencia(s))\n", hebrewWords[w], BOOK_TITLES[gLetterBook[hits[w][0].pos]], gRefs[gLetterRef[hits[w][0].pos]], hits[w][0].pos, hits[w][0].step, foundCounts[w]);
         else out = appendf(out, &len, &cap, "%s - nao encontrada\n", hebrewWords[w]);
