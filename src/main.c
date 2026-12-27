@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <pthread.h>
 #include <ctype.h>
 #include <math.h>
 #include <stdarg.h>
@@ -62,7 +63,7 @@ static char *buildDisplay(const char *text) {
         if (!lineLen || !isdigit((unsigned char)line[0])) continue;
         const char *space = memchr(line, ' ', lineLen); if (!space) continue; if (len) out[len++] = ' '; memcpy(out + len, space + 1, (size_t)(line + lineLen - (space + 1))); len += (size_t)(line + lineLen - (space + 1)); out[len] = 0; continue; } return out;
 }
-static void stopStream(void){ if(gStreamTimer){ msg(gStreamTimer,"invalidate"); gStreamTimer=NULL; } gStreamCursor=NULL; } static char *nextChunk(size_t budget){ size_t cap=budget+8192,len=0; char *out=malloc(cap); out[0]=0; while(gStreamCursor && *gStreamCursor && len<budget){ const char *line=gStreamCursor; while(*gStreamCursor && *gStreamCursor!= 10) gStreamCursor++;; size_t lineLen=(size_t)(gStreamCursor-line); if(*gStreamCursor) gStreamCursor++; if(!lineLen || !isdigit((unsigned char)line[0])) continue; const char *space=memchr(line,' ',lineLen); if(!space) continue; size_t add=(size_t)(line+lineLen-(space+1)); if(len+add+2>cap){ while(len+add+2>cap) cap*=2; out=realloc(out,cap); } if(!gStreamFirst) out[len++]=' '; gStreamFirst=false; memcpy(out+len,space+1,add); len+=add; out[len]=0; } if(gStreamCursor && !*gStreamCursor){ if(gStreamFull && gStreamBook+1<NBOOKS){ gStreamBook++; gStreamCursor=BOOK_TEXTS[gStreamBook]; } else gStreamCursor=NULL; } return out; } static void appendChunk(const char *chunk){ if(!*chunk) return; id style=allocInit("NSMutableParagraphStyle"); vmsgl(style,"setAlignment:",3L); vmsgl(style,"setBaseWritingDirection:",-1L); id font=((id(*)(id,SEL,double))objc_msgSend)((id)cls("NSFont"),sel("systemFontOfSize:"),gFontSize); id attrs=((id(*)(id,SEL,id,id,id,id,id))objc_msgSend)((id)cls("NSDictionary"),sel("dictionaryWithObjectsAndKeys:"),font,str("NSFont"),style,str("NSParagraphStyle"),NULL); id attrStr=((id(*)(id,SEL,id,id))objc_msgSend)(msg((id)cls("NSAttributedString"),"alloc"),sel("initWithString:attributes:"),str(chunk),attrs); vmsg1(msg(gTextView,"textStorage"),"appendAttributedString:",attrStr); } static void streamStep(void){ if(!gStreamCursor){ stopStream(); return; } char *chunk=nextChunk(32768); appendChunk(chunk); free(chunk); if(!gStreamCursor) stopStream(); } static void onStream(id self, SEL cmd, id sender){ (void)self; (void)cmd; (void)sender; streamStep(); } static void startStream(bool full, int book){ stopStream(); gStreamFull=full; gStreamBook=book; gStreamCursor=BOOK_TEXTS[book]; gStreamFirst=true; vmsg1(gTextView,"setString:",str("")); vmsgl(gTextView,"setAlignment:",3L); vmsgl(gTextView,"setBaseWritingDirection:",-1L); applyFont(); Range top={0,0}; ((void(*)(id,SEL,Range))objc_msgSend)(gTextView,sel("scrollRangeToVisible:"),top); char *chunk=nextChunk(8192); appendChunk(chunk); free(chunk); if(gStreamCursor && gController) gStreamTimer=((id(*)(id,SEL,double,id,SEL,id,bool))objc_msgSend)((id)cls("NSTimer"),sel("scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"),0.005,gController,sel("streamStep:"),NULL,true); else while(gStreamCursor) streamStep(); }
+static void stopStream(void){ if(gStreamTimer){ msg(gStreamTimer,"invalidate"); gStreamTimer=NULL; } gStreamCursor=NULL; } static char *nextChunk(size_t budget){ size_t cap=budget+8192,len=0; char *out=malloc(cap); out[0]=0; while(gStreamCursor && *gStreamCursor && len<budget){ const char *line=gStreamCursor; while(*gStreamCursor && *gStreamCursor!= 10) gStreamCursor++;; size_t lineLen=(size_t)(gStreamCursor-line); if(*gStreamCursor) gStreamCursor++; if(!lineLen || !isdigit((unsigned char)line[0])) continue; const char *space=memchr(line,' ',lineLen); if(!space) continue; size_t add=(size_t)(line+lineLen-(space+1)); if(len+add+2>cap){ while(len+add+2>cap) cap*=2; out=realloc(out,cap); } if(!gStreamFirst) out[len++]=' '; gStreamFirst=false; memcpy(out+len,space+1,add); len+=add; out[len]=0; } if(gStreamCursor && !*gStreamCursor){ if(gStreamFull && gStreamBook+1<NBOOKS){ gStreamBook++; gStreamCursor=BOOK_TEXTS[gStreamBook]; } else gStreamCursor=NULL; } return out; } static void appendChunk(const char *chunk){ if(!*chunk) return; id style=allocInit("NSMutableParagraphStyle"); vmsgl(style,"setAlignment:",3L); vmsgl(style,"setBaseWritingDirection:",-1L); id font=((id(*)(id,SEL,double))objc_msgSend)((id)cls("NSFont"),sel("systemFontOfSize:"),gFontSize); id attrs=((id(*)(id,SEL,id,id,id,id,id))objc_msgSend)((id)cls("NSDictionary"),sel("dictionaryWithObjectsAndKeys:"),font,str("NSFont"),style,str("NSParagraphStyle"),NULL); id attrStr=((id(*)(id,SEL,id,id))objc_msgSend)(msg((id)cls("NSAttributedString"),"alloc"),sel("initWithString:attributes:"),str(chunk),attrs); id storage=msg(gTextView,"textStorage"); msg(storage,"beginEditing"); vmsg1(storage,"appendAttributedString:",attrStr); msg(storage,"endEditing"); } static void streamStep(void){ if(!gStreamCursor){ stopStream(); return; } char *chunk=nextChunk(16384); appendChunk(chunk); free(chunk); if(!gStreamCursor) stopStream(); } static void onStream(id self, SEL cmd, id sender){ (void)self; (void)cmd; (void)sender; streamStep(); } static void startStream(bool full, int book){ stopStream(); gStreamFull=full; gStreamBook=book; gStreamCursor=BOOK_TEXTS[book]; gStreamFirst=true; vmsg1(gTextView,"setString:",str("")); vmsgl(gTextView,"setAlignment:",3L); vmsgl(gTextView,"setBaseWritingDirection:",-1L); applyFont(); Range top={0,0}; ((void(*)(id,SEL,Range))objc_msgSend)(gTextView,sel("scrollRangeToVisible:"),top); char *chunk=nextChunk(8192); appendChunk(chunk); free(chunk); if(gStreamCursor && gController) gStreamTimer=((id(*)(id,SEL,double,id,SEL,id,bool))objc_msgSend)((id)cls("NSTimer"),sel("scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"),0.05,gController,sel("streamStep:"),NULL,true); else while(gStreamCursor) streamStep(); }
 static void showBookIndex(unsigned long i) { if (i >= NBOOKS) return; startStream(false, (int)i); setStatus(BOOK_TITLES[i]); return;
     if (i >= NBOOKS) return;
     if (!gBookDisplay[i]) gBookDisplay[i] = buildDisplay(BOOK_TEXTS[i]);
@@ -175,7 +176,7 @@ static void transliterate(const char *word, char *out, size_t outCap) {
 }
 static bool gSelectingWord;
 static void onSelectionChanged(id self, SEL cmd, id note) {
-    (void)self; (void)cmd; if (gSelectingWord) return;
+    (void)self; (void)cmd; if (gSelectingWord || gStreamCursor) return;
     id tv = msg(note, "object"); if (!tv) tv = gTextView;
     id text = msg(tv, "string"); if (!text) return;
     Range selRange = ((Range (*)(id, SEL))objc_msgSend)(tv, sel("selectedRange"));
@@ -254,11 +255,11 @@ static void showResultsWindow(const char *title, const char *text) {
     vmsg1(gResultsWindow, "makeKeyAndOrderFront:", NULL);
 }
 typedef struct { size_t pos; long step; } ElsHit;
-static void onEls(id self, SEL cmd, id sender) {
-    (void)self; (void)cmd; (void)sender; buildLetters();
+typedef struct { char term[1024]; char seed[256]; long chosenLength; long skipIn; } ElsJob; static bool gElsRunning; static void elsDeliver(const char *results, const char *status){ id arr=((id(*)(id,SEL,id,id,id))objc_msgSend)((id)cls("NSArray"),sel("arrayWithObjects:"),str(results?results:""),str(status?status:""),NULL); ((void(*)(id,SEL,SEL,id,bool))objc_msgSend)(gController,sel("performSelectorOnMainThread:withObject:waitUntilDone:"),sel("elsDone:"),arr,false); } static void *elsWorker(void *arg); static void onElsDone(id self, SEL cmd, id arr){ (void)self; (void)cmd; gElsRunning=false; const char *results=((const char*(*)(id,SEL))objc_msgSend)(((id(*)(id,SEL,unsigned long))objc_msgSend)(arr,sel("objectAtIndex:"),0UL),sel("UTF8String")); const char *status=((const char*(*)(id,SEL))objc_msgSend)(((id(*)(id,SEL,unsigned long))objc_msgSend)(arr,sel("objectAtIndex:"),1UL),sel("UTF8String")); if(results && *results) showResultsWindow("Resultados ELS - frase construida",results); setStatus(status?status:""); } static void onEls(id self, SEL cmd, id sender){ (void)self; (void)cmd; (void)sender; if(gElsRunning){ setStatus("ELS: busca em andamento..."); return; } ElsJob *job=calloc(1,sizeof(ElsJob)); snprintf(job->term,sizeof(job->term),"%s",utf8(gElsTerm)?utf8(gElsTerm):""); snprintf(job->seed,sizeof(job->seed),"%s",utf8(gSeed)?utf8(gSeed):""); job->chosenLength=strtol(utf8(gElsLength),NULL,10); job->skipIn=strtol(utf8(gElsSkip),NULL,10); gElsRunning=true; setStatus("ELS: buscando..."); pthread_t th; if(pthread_create(&th,NULL,elsWorker,job)==0) pthread_detach(th); else { gElsRunning=false; free(job); setStatus("ELS: erro ao iniciar a busca."); } } static void *elsWorker(void *arg) { ElsJob *job=arg;
+    buildLetters();
     /* Frase de entrada: uma ou mais palavras hebraicas separadas por espaco.
        ELS: somente letras hebraicas do texto bruto, sem interlinear. */
-    const char *term = utf8(gElsTerm);
+    const char *term = job->term;
     enum { MAX_WORDS = 20 };
     static uint32_t queries[MAX_WORDS][100];
     static size_t qlens[MAX_WORDS];
@@ -272,19 +273,19 @@ static void onEls(id self, SEL cmd, id sender) {
         while (*p && *p != ' ') { uint32_t cp = decodeUtf8(&p); if (isHebrewLetter(cp) && qlen < 100) queries[nWords][qlen++] = normalizeHebrew(cp); }
         if (qlen) { qlens[nWords] = qlen; elsWordStrings(queries[nWords], qlen, "", hebrewWords[nWords], 512, transWords[nWords], 512); nWords++; }
     }
-    long chosenLength = strtol(utf8(gElsLength), NULL, 10);
-    if (chosenLength < 0 || chosenLength > 100) { setStatus("ELS: comprimento deve ser 1-100."); return; }
-    if (!nWords) { if (chosenLength <= 0) { setStatus("ELS: digite uma palavra ou defina Letras (1-100) para gerar a frase."); return; } buildLetters(); nWords = 1; qlens[0] = 1; queries[0][0] = gLetters[0]; elsWordStrings(queries[0], 1, "", hebrewWords[0], 512, transWords[0], 512); }
+    long chosenLength = job->chosenLength;
+    if (chosenLength < 0 || chosenLength > 100) { elsDeliver(NULL, "ELS: comprimento deve ser 1-100."); free(job); return NULL; }
+    if (!nWords) { if (chosenLength <= 0) { elsDeliver(NULL, "ELS: digite uma palavra ou defina Letras (1-100) para gerar a frase."); free(job); return NULL; } buildLetters(); nWords = 1; qlens[0] = 1; queries[0][0] = gLetters[0]; elsWordStrings(queries[0], 1, "", hebrewWords[0], 512, transWords[0], 512); }
     for (int w = 0; w < nWords; w++) {
         if (chosenLength > 0) {
             if (qlens[w] > (size_t)chosenLength) qlens[w] = (size_t)chosenLength;
             if (qlens[w] > (size_t)chosenLength) qlens[w] = (size_t)chosenLength;
             elsWordStrings(queries[w], qlens[w], "", hebrewWords[w], 512, transWords[w], 512);
         }
-        if (qlens[w] < 1 || qlens[w] > 100) { setStatus("ELS: palavra deve ter 1-100 letras."); return; }
+        if (qlens[w] < 1 || qlens[w] > 100) { elsDeliver(NULL, "ELS: palavra deve ter 1-100 letras."); free(job); return NULL; }
     }
-    long skipIn = strtol(utf8(gElsSkip), NULL, 10);
-    const char *seedText = utf8(gSeed);
+    long skipIn = job->skipIn;
+    const char *seedText = job->seed;
     while (*seedText == ' ') seedText++;
     /* Seed/formula drives the search intervals:
        - formula in n (ex.: 7*n+1, n*n, 2^n): intervals = formula(1..50)
@@ -341,10 +342,10 @@ static void onEls(id self, SEL cmd, id sender) {
         for (long i = 0; i < shown; i++)
             out = appendf(out, &len, &cap, "%ld. %s - %s %s, letra %zu, salto %+ld\n", i + 1, hebrewWords[w], BOOK_TITLES[gLetterBook[hits[w][i].pos]], gRefs[gLetterRef[hits[w][i].pos]], hits[w][i].pos, hits[w][i].step);
     }
-    showResultsWindow("Resultados ELS - frase construida", out);
-    free(out);
+    char *resultsCopy = out;
+    
     long totalFound = 0; for (int w = 0; w < nWords; w++) totalFound += foundCounts[w];
-    char st[160]; snprintf(st, sizeof(st), "ELS: %ld ocorrencia(s). Janela de resultados aberta.", totalFound); setStatus(st);
+    char st[160]; snprintf(st, sizeof(st), "ELS: %ld ocorrencia(s). Janela de resultados aberta.", totalFound); elsDeliver(resultsCopy, st); free(resultsCopy); free(job); return NULL;
 }
 
 /* ---------- Calculadora cientifica ---------- */
@@ -448,7 +449,7 @@ static id makeController(void) {
     class_addMethod(c, sel("bigger:"), (IMP)onBigger, "v@:@");
     class_addMethod(c, sel("smaller:"), (IMP)onSmaller, "v@:@");
     class_addMethod(c, sel("search:"), (IMP)onSearch, "v@:@");
-    class_addMethod(c, sel("els:"), (IMP)onEls, "v@:@");
+    class_addMethod(c, sel("elsDone:"), (IMP)onElsDone, "v@:@"); class_addMethod(c, sel("els:"), (IMP)onEls, "v@:@");
     class_addMethod(c, sel("calc:"), (IMP)onCalc, "v@:@");
     class_addMethod(c, sel("latex:"), (IMP)onLatex, "v@:@");
     objc_registerClassPair(c);
