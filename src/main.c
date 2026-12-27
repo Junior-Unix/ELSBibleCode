@@ -303,7 +303,7 @@ static void onEls(id self, SEL cmd, id sender) {
             if (qlens[w] > (size_t)chosenLength) qlens[w] = (size_t)chosenLength;
             elsWordStrings(queries[w], qlens[w], "", hebrewWords[w], 512, transWords[w], 512);
         }
-        if (qlens[w] < 1 || qlens[w] > 100) { setStatus("ELS: palavra deve ter 1-100 letras."); return; }
+        if (qlens[w] < 1 || qlens[w] > 100) { setStatus("ELS: palavra deve ter 0-100 letras."); return; }
     }
     long skipIn = strtol(utf8(gElsSkip), NULL, 10);
     const char *seedText = utf8(gSeed);
@@ -347,7 +347,7 @@ static void onEls(id self, SEL cmd, id sender) {
         foundCounts[w] = found;
     }
     if (chosenLength > 0) for (int w = 0; w < nWords; w++) if (qlens[w] < (size_t)chosenLength && foundCounts[w]) { long shown = foundCounts[w] < 100 ? foundCounts[w] : 100; for (long i = 0; i < shown; i++) { long pos = (long)hits[w][i].pos, step = hits[w][i].step, end = pos + step * (chosenLength - 1); if (end < 0 || end >= (long)gNLetters) continue; for (long k = 0; k < chosenLength; k++) queries[w][k] = gLetters[pos + step * k]; qlens[w] = (size_t)chosenLength; elsWordStrings(queries[w], qlens[w], "", hebrewWords[w], 512, transWords[w], 512); hits[w][0] = hits[w][i]; break; } } if (nWords && foundCounts[0]) { gHlPos = hits[0][0].pos; gHlStep = hits[0][0].step; gHlCount = qlens[0]; } size_t cap = 16384, len = 0; char *out = malloc(cap); out[0] = 0;
-    out = appendf(out, &len, &cap, "Resultados ELS\nLetras da Tora (sem nikud, finais normalizadas): %zu\nComprimento por palavra: %s%ld letra(s) (1-100)\nSeed/formula: %s\nIntervalos (%d): %s\nSomente letras hebraicas, sem interlinear. Ate 100 palavras por termo.\n\n", gNLetters, chosenLength ? "" : "palavra inteira, ate ", chosenLength ? chosenLength : 100L, *seedText ? seedText : "(vazio)", nIntervals, intervalDesc);
+    out = appendf(out, &len, &cap, "Resultados ELS\nLetras da Tora (sem nikud, finais normalizadas): %zu\nComprimento por palavra: %s%ld letra(s) (0-100)\nSeed/formula: %s\nIntervalos (%d): %s\nSomente letras hebraicas, sem interlinear. Ate 100 palavras por termo.\n\n", gNLetters, chosenLength ? "" : "palavra inteira, ate ", chosenLength ? chosenLength : 100L, *seedText ? seedText : "(vazio)", nIntervals, intervalDesc);
     /* Frase construida: palavras encontradas, na ordem digitada. */
     out = appendf(out, &len, &cap, "Frase construida:\n");
     for (int w = 0; w < nWords; w++)
