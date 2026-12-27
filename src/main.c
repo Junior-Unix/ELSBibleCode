@@ -1,5 +1,5 @@
-#define _POSIX_C_SOURCE 200809L
-/* Codigo da Biblia - macOS, em C puro.
+#define _DARWIN_C_SOURCE 1 /* macOS: _SC_NPROCESSORS_ONLN */
+/* ELS Bible Code - macOS, em C puro.
    Uma janela, um campo: calculadora cientifica cujo resultado e o salto.
    A Tora nao e renderizada; e consultada letra a letra (streaming sobre o
    texto embutido) e so a sequencia do salto aparece. Fonte: Sefaria, CC-BY-SA. */
@@ -549,7 +549,7 @@ int main(void) {
     if (iconPath) { id icon = ((id (*)(id, SEL, id))objc_msgSend)(msg((id)cls("NSImage"), "alloc"), sel("initWithContentsOfFile:"), iconPath); if (icon) vmsg1(app, "setApplicationIconImage:", icon); }
     id controller = makeController();
     id window = ((id (*)(id, SEL, Rect, long, long, bool))objc_msgSend)(msg((id)cls("NSWindow"), "alloc"), sel("initWithContentRect:styleMask:backing:defer:"), rect(100, 40, 860, 780), 1L | 2L | 4L | 8L, 2L, false);
-    vmsg1(window, "setTitle:", str("תורה"));
+    vmsg1(window, "setTitle:", str("ELS Bible Code — תורה"));
     Size minSize = {560, 420}; ((void (*)(id, SEL, Size))objc_msgSend)(window, sel("setMinSize:"), minSize);
     id content = msg(window, "contentView");
     label(content, "Salto (calculadora cientifica, aceita LaTeX)", rect(24, 728, 600, 24), 15, true);

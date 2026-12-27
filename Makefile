@@ -1,5 +1,5 @@
-APP := build/CodigoDaBiblia.app
-BIN := $(APP)/Contents/MacOS/CodigoDaBiblia
+APP := build/ELSBibleCode.app
+BIN := $(APP)/Contents/MacOS/ELSBibleCode
 CC := clang
 CFLAGS := -std=c11 -Wall -Wextra -O2 -pthread
 LDFLAGS := -framework Cocoa -lobjc
