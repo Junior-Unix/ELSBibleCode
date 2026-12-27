@@ -134,6 +134,10 @@ static uint32_t normalizeHebrew(uint32_t cp) {
 static bool isHebrewLetter(uint32_t cp) { return cp >= 0x05D0 && cp <= 0x05EA; }
 static uint32_t *gLetters; static uint8_t *gLetterBook; static uint32_t *gLetterRef;
 static char (*gRefs)[16]; static size_t gNLetters, gNRefs;
+/* Indice invertido: letra normalizada -> posicoes na Tora. Um indice so,
+   construido uma vez; serve para qualquer salto (como no Kindle). */
+#define NLETTER_SLOTS 27
+static uint32_t *gIndex[NLETTER_SLOTS]; static size_t gIndexCount[NLETTER_SLOTS];
 static void buildLetters(void) {
     if (gLetters) return;
     size_t cap = 400000, refCap = 8192;
@@ -151,6 +155,9 @@ static void buildLetters(void) {
                 gLetters[gNLetters] = normalizeHebrew(cp); gLetterBook[gNLetters] = (uint8_t)b; gLetterRef[gNLetters] = refIdx; gNLetters++; }
         }
     }
+    for (size_t i = 0; i < gNLetters; i++) gIndexCount[gLetters[i] - 0x05D0]++;
+    for (int i = 0; i < NLETTER_SLOTS; i++) { gIndex[i] = malloc((gIndexCount[i] ? gIndexCount[i] : 1) * sizeof(uint32_t)); gIndexCount[i] = 0; }
+    for (size_t i = 0; i < gNLetters; i++) { size_t slot = gLetters[i] - 0x05D0; gIndex[slot][gIndexCount[slot]++] = (uint32_t)i; }
 }
 
 /* ---------- Clique numa palavra: transliteracao em letras portuguesas ---------- */
@@ -275,12 +282,23 @@ static void showResultsWindow(const char *title, const char *text) { showText(te
     Range top = {0, 0}; ((void (*)(id, SEL, Range))objc_msgSend)(gResultsTextView, sel("scrollRangeToVisible:"), top);
     vmsg1(gResultsWindow, "makeKeyAndOrderFront:", NULL);
 }
-typedef struct { size_t pos; long step; } ElsHit;
+typedef struct { size_t pos; long step; int interval; int dir; } ElsHit;
+static int cmpElsHit(const void *a, const void *b) {
+    const ElsHit *x = a, *y = b;
+    if (x->pos != y->pos) return x->pos < y->pos ? -1 : 1;
+    if (x->interval != y->interval) return x->interval - y->interval;
+    return x->dir - y->dir;
+}
 static void onEls(id self, SEL cmd, id sender) {
-    (void)self; (void)cmd; (void)sender; buildLetters();
+    (void)self; (void)cmd; (void)sender;
     /* Frase de entrada: uma ou mais palavras hebraicas separadas por espaco.
        ELS: somente letras hebraicas do texto bruto, sem interlinear. */
     const char *term = utf8(gElsTerm);
+    /* Se nao for hebraico, nem busca: qualquer caractere fora das letras
+       hebraicas, dos sinais (nikud/dagesh) e do espaco cancela a busca. */
+    for (const char *q = term; *q;) { uint32_t cp = decodeUtf8(&q);
+        if (!isHebrewLetter(cp) && !(cp >= 0x0591 && cp <= 0x05C7) && cp != ' ') { setStatus("ELS: somente hebraico."); return; } }
+    buildLetters();
     enum { MAX_WORDS = 20 };
     static uint32_t queries[MAX_WORDS][100];
     static size_t qlens[MAX_WORDS];
@@ -331,19 +349,29 @@ static void onEls(id self, SEL cmd, id sender) {
     static ElsHit hits[MAX_WORDS][100];
     static long foundCounts[MAX_WORDS];
     for (int w = 0; w < nWords; w++) {
-        long found = 0;
-        for (size_t pos = 0; pos < gNLetters; pos++) {
-            if (gLetters[pos] != queries[w][0]) continue;
-            for (int ii = 0; ii < nIntervals; ii++) { long skip = intervals[ii]; for (int dir = 0; dir < 2; dir++) {
-                long step = dir ? -skip : skip;
-                long endPos = (long)pos + step * (long)(qlens[w] - 1);
-                if (endPos < 0 || endPos >= (long)gNLetters) continue;
-                size_t k = 1; while (k < qlens[w] && gLetters[(long)pos + step * (long)k] == queries[w][k]) k++;
+        /* Ancora na letra mais rara da palavra: o indice da os candidatos,
+           e so eles sao testados na progressao p, p+d, p+2d, ... */
+        size_t anchor = 0;
+        for (size_t k = 1; k < qlens[w]; k++)
+            if (gIndexCount[queries[w][k] - 0x05D0] < gIndexCount[queries[w][anchor] - 0x05D0]) anchor = k;
+        size_t slot = queries[w][anchor] - 0x05D0;
+        static ElsHit cand[256 * 2 * 100];
+        size_t nCand = 0; long found = 0;
+        for (int ii = 0; ii < nIntervals; ii++) { long skip = intervals[ii]; for (int dir = 0; dir < 2; dir++) {
+            long step = dir ? -skip : skip; long kept = 0;
+            for (size_t ai = 0; ai < gIndexCount[slot]; ai++) {
+                long pos = (long)gIndex[slot][ai] - step * (long)anchor;
+                long endPos = pos + step * (long)(qlens[w] - 1);
+                if (pos < 0 || pos >= (long)gNLetters || endPos < 0 || endPos >= (long)gNLetters) continue;
+                size_t k = 0; while (k < qlens[w] && gLetters[pos + step * (long)k] == queries[w][k]) k++;
                 if (k != qlens[w]) continue;
-                if (found < 100) { hits[w][found].pos = pos; hits[w][found].step = step; }
+                if (kept < 100) { cand[nCand].pos = (size_t)pos; cand[nCand].step = step; cand[nCand].interval = ii; cand[nCand].dir = dir; nCand++; kept++; }
                 found++;
-            } }
-        }
+            }
+        } }
+        qsort(cand, nCand, sizeof(ElsHit), cmpElsHit);
+        long shown = found < 100 ? found : 100;
+        for (long i = 0; i < shown; i++) hits[w][i] = cand[i];
         foundCounts[w] = found;
     }
     if (chosenLength > 0) for (int w = 0; w < nWords; w++) if (qlens[w] < (size_t)chosenLength && foundCounts[w]) { long shown = foundCounts[w] < 100 ? foundCounts[w] : 100; for (long i = 0; i < shown; i++) { long pos = (long)hits[w][i].pos, step = hits[w][i].step, end = pos + step * (chosenLength - 1); if (end < 0 || end >= (long)gNLetters) continue; for (long k = 0; k < chosenLength; k++) queries[w][k] = gLetters[pos + step * k]; qlens[w] = (size_t)chosenLength; elsWordStrings(queries[w], qlens[w], "", hebrewWords[w], 512, transWords[w], 512); hits[w][0] = hits[w][i]; break; } } if (nWords && foundCounts[0]) { gHlPos = hits[0][0].pos; gHlStep = hits[0][0].step; gHlCount = qlens[0]; } size_t cap = 16384, len = 0; char *out = malloc(cap); out[0] = 0;
