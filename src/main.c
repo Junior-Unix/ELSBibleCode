@@ -465,6 +465,30 @@ static void onKey(id self, SEL cmd, id sender) {
     id t = msg(sender, "title");
     const char *key = ((const char *(*)(id, SEL))objc_msgSend)(t, sel("UTF8String"));
     const char *cur = utf8(gField);
+    /* Constantes infinitas: com Seed ligado inserem os digitos (cada um
+       vira um salto); desligado, inserem a expressao para a calculadora. */
+    static const char *constants[][3] = {
+        {"pi", "314159265358979323846264338327950288419716939937510", "\\pi"},
+        {"e (Euler)", "271828182845904523536028747135266249775724709369995", "e"},
+        {"phi", "161803398874989484820458683436563811772030917980576", "(1+sqrt(5))/2"},
+        {"sqrt2", "141421356237309504880168872420969807856967187537694", "sqrt(2)"},
+        {"ln2", "069314718055994530941723212145817656807550013436025", "ln(2)"},
+        {"gamma", "057721566490153286060651209008240243104215933593992", "0.5772156649015329"},
+        {"Catalan", "091596559417722194015054603510149038438150329076248", "0.915965594177219"},
+        {"zeta3", "120205690315959428528510916149449018961518644936497", "1.202056903159594"},
+    };
+    bool seedOn = gSeed && ((long (*)(id, SEL))objc_msgSend)(gSeed, sel("state")) == 1;
+    for (size_t k = 0; k < sizeof(constants) / sizeof(constants[0]); k++) {
+        if (!strcmp(key, constants[k][0])) {
+            char buf2[4096];
+            snprintf(buf2, sizeof(buf2), "%s%s", cur, seedOn ? constants[k][1] : constants[k][2]);
+            vmsg1(gField, "setStringValue:", str(buf2));
+            if (gExample) vmsg1(gExample, "setStringValue:", str(seedOn
+                ? "Seed: digitos da constante inseridos, cada digito e um salto."
+                : "Constante inserida na calculadora; com Seed ligado, entram os digitos."));
+            return;
+        }
+    }
     char buf[4096];
     if (!strcmp(key, "C")) buf[0] = 0;
     else if (!strcmp(key, "<-")) { snprintf(buf, sizeof(buf), "%s", cur); size_t l = strlen(buf); if (l) buf[l - 1] = 0; }
@@ -552,14 +576,15 @@ int main(void) {
         {"1","2","3","-","sqrt(","log(","ln(","^"},
         {"0",".","\\pi","e","+","(",")","!"},
         {"\\frac{}{}","\\sqrt{}","\\int_{}^{}","\\sum_{i=}^{}","\\prod_{i=}^{}","x","i","dx"},
+        {"pi","e (Euler)","phi","sqrt2","ln2","gamma","Catalan","zeta3"},
     };
-    for (int r = 0; r < 5; r++) for (int col = 0; col < 8; col++) {
+    for (int r = 0; r < 6; r++) for (int col = 0; col < 8; col++) {
         id kb = ((id (*)(id, SEL, id, id, SEL))objc_msgSend)((id)cls("NSButton"), sel("buttonWithTitle:target:action:"), str(keys[r][col]), controller, sel("key:"));
         ((void (*)(id, SEL, Rect))objc_msgSend)(kb, sel("setFrame:"), rect(24 + col * 103, 620 - r * 36, 97, 30));
         vmsg1(content, "addSubview:", kb);
     }
-    gStatus = label(content, "Digite o salto ou um calculo e aperte Buscar (ou Enter).", rect(24, 428, 812, 24), 13, false);
-    id scroll = viewWithFrame("NSScrollView", rect(24, 24, 812, 396));
+    gStatus = label(content, "Digite o salto ou um calculo e aperte Buscar (ou Enter).", rect(24, 392, 812, 24), 13, false);
+    id scroll = viewWithFrame("NSScrollView", rect(24, 24, 812, 360));
     vmsgl(scroll, "setAutoresizingMask:", 2L | 16L);
     vmsgb(scroll, "setHasVerticalScroller:", true); vmsgb(scroll, "setHasHorizontalScroller:", false);
     gTextView = viewWithFrame("NSTextView", rect(0, 0, 812, 420));
