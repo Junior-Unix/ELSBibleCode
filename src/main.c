@@ -195,8 +195,10 @@ static void onSearch(id self, SEL cmd, id sender) {
     long step = skip > 0 ? skip : -skip;
     size_t total = (gNLetters + (size_t)step - 1) / (size_t)step;
     size_t shown = total < MAX_SHOWN ? total : MAX_SHOWN;
-    char *out = malloc(shown * 2 + 256); size_t len = 0;
+    char *out = malloc(shown * 2 + shown / 30 + 256); size_t len = 0;
     for (size_t i = 0; i < shown; i++) {
+        /* 30 letras por linha, como a capacidade da linha no rolo da Tora. */
+        if (i && i % 30 == 0) out[len++] = '\n';
         size_t pos = skip > 0 ? i * (size_t)step : gNLetters - 1 - i * (size_t)step;
         uint32_t cp = gLetters[pos];
         out[len++] = (char)(0xC0 | (cp >> 6));
